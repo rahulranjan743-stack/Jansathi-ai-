@@ -1,0 +1,6 @@
+{
+  "name": "JanSathi AI",
+  "description": "Every Opportunity. Every Citizen. One Platform. AI-powered government scheme, scholarship, and recruitment discovery platform for Indian citizens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

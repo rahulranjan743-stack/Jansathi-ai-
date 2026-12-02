@@ -1,0 +1,864 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      let v = id;
+      return v is string && v.matches('^[a-zA-Z0-9_\\-]{1,128}$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'phone'
+      );
+    }
+
+    function isVerifiedAdminToken() {
+      return isSignedIn() &&
+        request.auth.token.email == 'rahunlsingh743@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isVerifiedAdminToken()
+      );
+    }
+
+    // --- Reusable Bounded Array & Map Helpers (Every Element Validated) ---
+    function isValidJoinedText(joined, arr, segPat) {
+      let j = joined;
+      return j.split('¦') == arr && j.matches(segPat);
+    }
+
+    function isValidTextList(items, maxItems, segPat) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || isValidJoinedText(arr.join('¦'), arr, segPat));
+    }
+
+    function isValidIdList200(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 200 &&
+        (arr.size() == 0 || (
+          arr.join('|').size() <= 25800 &&
+          arr.join('|').split('\\|') == arr &&
+          arr.join('|').matches('^[a-zA-Z0-9_\\-]{1,128}(\\|[a-zA-Z0-9_\\-]{1,128})*$')
+        ));
+    }
+
+    function isValidTimelineFull0To4(arr, stPat, dp, np) {
+      let e0 = arr[0];
+      let e1 = arr[1];
+      let e2 = arr[2];
+      let e3 = arr[3];
+      let e4 = arr[4];
+      return e0.keys().size() == 3 && e0.status.matches(stPat) && e0.date.matches(dp) && e0.note.matches(np) &&
+        e1.keys().size() == 3 && e1.status.matches(stPat) && e1.date.matches(dp) && e1.note.matches(np) &&
+        e2.keys().size() == 3 && e2.status.matches(stPat) && e2.date.matches(dp) && e2.note.matches(np) &&
+        e3.keys().size() == 3 && e3.status.matches(stPat) && e3.date.matches(dp) && e3.note.matches(np) &&
+        e4.keys().size() == 3 && e4.status.matches(stPat) && e4.date.matches(dp) && e4.note.matches(np);
+    }
+
+    function isValidTimelineFull5To9(arr, stPat, dp, np) {
+      let e0 = arr[5];
+      let e1 = arr[6];
+      let e2 = arr[7];
+      let e3 = arr[8];
+      let e4 = arr[9];
+      return e0.keys().size() == 3 && e0.status.matches(stPat) && e0.date.matches(dp) && e0.note.matches(np) &&
+        e1.keys().size() == 3 && e1.status.matches(stPat) && e1.date.matches(dp) && e1.note.matches(np) &&
+        e2.keys().size() == 3 && e2.status.matches(stPat) && e2.date.matches(dp) && e2.note.matches(np) &&
+        e3.keys().size() == 3 && e3.status.matches(stPat) && e3.date.matches(dp) && e3.note.matches(np) &&
+        e4.keys().size() == 3 && e4.status.matches(stPat) && e4.date.matches(dp) && e4.note.matches(np);
+    }
+
+    function isValidTimelineFull10To14(arr, stPat, dp, np) {
+      let e0 = arr[10];
+      let e1 = arr[11];
+      let e2 = arr[12];
+      let e3 = arr[13];
+      let e4 = arr[14];
+      return e0.keys().size() == 3 && e0.status.matches(stPat) && e0.date.matches(dp) && e0.note.matches(np) &&
+        e1.keys().size() == 3 && e1.status.matches(stPat) && e1.date.matches(dp) && e1.note.matches(np) &&
+        e2.keys().size() == 3 && e2.status.matches(stPat) && e2.date.matches(dp) && e2.note.matches(np) &&
+        e3.keys().size() == 3 && e3.status.matches(stPat) && e3.date.matches(dp) && e3.note.matches(np) &&
+        e4.keys().size() == 3 && e4.status.matches(stPat) && e4.date.matches(dp) && e4.note.matches(np);
+    }
+
+    function isValidTimelineOne(item, stPat, dp, np) {
+      let e = item;
+      return e.keys().size() == 3 &&
+        e.status.matches(stPat) &&
+        e.date.matches(dp) &&
+        e.note.matches(np);
+    }
+
+    function isValidTimelineSlice0To4(arr, s, stPat, dp, np) {
+      return (s <= 0 || isValidTimelineOne(arr[0], stPat, dp, np)) &&
+        (s <= 1 || isValidTimelineOne(arr[1], stPat, dp, np)) &&
+        (s <= 2 || isValidTimelineOne(arr[2], stPat, dp, np)) &&
+        (s <= 3 || isValidTimelineOne(arr[3], stPat, dp, np)) &&
+        (s <= 4 || isValidTimelineOne(arr[4], stPat, dp, np));
+    }
+
+    function isValidTimelineSlice5To9(arr, s, stPat, dp, np) {
+      return (s <= 5 || isValidTimelineOne(arr[5], stPat, dp, np)) &&
+        (s <= 6 || isValidTimelineOne(arr[6], stPat, dp, np)) &&
+        (s <= 7 || isValidTimelineOne(arr[7], stPat, dp, np)) &&
+        (s <= 8 || isValidTimelineOne(arr[8], stPat, dp, np)) &&
+        (s <= 9 || isValidTimelineOne(arr[9], stPat, dp, np));
+    }
+
+    function isValidTimelineSlice10To14(arr, s, stPat, dp, np) {
+      return (s <= 10 || isValidTimelineOne(arr[10], stPat, dp, np)) &&
+        (s <= 11 || isValidTimelineOne(arr[11], stPat, dp, np)) &&
+        (s <= 12 || isValidTimelineOne(arr[12], stPat, dp, np)) &&
+        (s <= 13 || isValidTimelineOne(arr[13], stPat, dp, np)) &&
+        (s <= 14 || isValidTimelineOne(arr[14], stPat, dp, np));
+    }
+
+    function isValidTimelineBody15(arr, s) {
+      let stPat = '^(Interested|Preparing Documents|Applied|Under Verification|Approved|Rejected)$';
+      let dp = '(?s)^.{1,40}$';
+      let np = '(?s)^.{0,1000}$';
+      return s == 0 || (
+        (s >= 5 ? isValidTimelineFull0To4(arr, stPat, dp, np) : isValidTimelineSlice0To4(arr, s, stPat, dp, np)) &&
+        (s <= 5 || (s >= 10 ? isValidTimelineFull5To9(arr, stPat, dp, np) : isValidTimelineSlice5To9(arr, s, stPat, dp, np))) &&
+        (s <= 10 || (s >= 15 ? isValidTimelineFull10To14(arr, stPat, dp, np) : isValidTimelineSlice10To14(arr, s, stPat, dp, np)))
+      );
+    }
+
+    function isValidTimelineList15(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 15 &&
+        isValidTimelineBody15(arr, arr.size());
+    }
+
+    function isValidFaqFull0To3(arr, qPat, aPat) {
+      let f0 = arr[0];
+      let f1 = arr[1];
+      let f2 = arr[2];
+      let f3 = arr[3];
+      return f0.keys().size() == 2 && f0.question.matches(qPat) && f0.answer.matches(aPat) &&
+        f1.keys().size() == 2 && f1.question.matches(qPat) && f1.answer.matches(aPat) &&
+        f2.keys().size() == 2 && f2.question.matches(qPat) && f2.answer.matches(aPat) &&
+        f3.keys().size() == 2 && f3.question.matches(qPat) && f3.answer.matches(aPat);
+    }
+
+    function isValidFaqFull4To7(arr, qPat, aPat) {
+      let f0 = arr[4];
+      let f1 = arr[5];
+      let f2 = arr[6];
+      let f3 = arr[7];
+      return f0.keys().size() == 2 && f0.question.matches(qPat) && f0.answer.matches(aPat) &&
+        f1.keys().size() == 2 && f1.question.matches(qPat) && f1.answer.matches(aPat) &&
+        f2.keys().size() == 2 && f2.question.matches(qPat) && f2.answer.matches(aPat) &&
+        f3.keys().size() == 2 && f3.question.matches(qPat) && f3.answer.matches(aPat);
+    }
+
+    function isValidFaqOne(item, qPat, aPat) {
+      let f = item;
+      return f.keys().size() == 2 &&
+        f.question.matches(qPat) &&
+        f.answer.matches(aPat);
+    }
+
+    function isValidFaqSlice0To3(arr, s, qPat, aPat) {
+      return (s <= 0 || isValidFaqOne(arr[0], qPat, aPat)) &&
+        (s <= 1 || isValidFaqOne(arr[1], qPat, aPat)) &&
+        (s <= 2 || isValidFaqOne(arr[2], qPat, aPat)) &&
+        (s <= 3 || isValidFaqOne(arr[3], qPat, aPat));
+    }
+
+    function isValidFaqSlice4To7(arr, s, qPat, aPat) {
+      return (s <= 4 || isValidFaqOne(arr[4], qPat, aPat)) &&
+        (s <= 5 || isValidFaqOne(arr[5], qPat, aPat)) &&
+        (s <= 6 || isValidFaqOne(arr[6], qPat, aPat)) &&
+        (s <= 7 || isValidFaqOne(arr[7], qPat, aPat));
+    }
+
+    function isValidFaqBody8(arr, s) {
+      let qPat = '(?s)^.{1,240}$';
+      let aPat = '(?s)^.{1,600}$';
+      return s == 0 || (
+        (s >= 4 ? isValidFaqFull0To3(arr, qPat, aPat) : isValidFaqSlice0To3(arr, s, qPat, aPat)) &&
+        (s <= 4 || (s >= 8 ? isValidFaqFull4To7(arr, qPat, aPat) : isValidFaqSlice4To7(arr, s, qPat, aPat)))
+      );
+    }
+
+    function isValidFaqList8(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 8 &&
+        isValidFaqBody8(arr, arr.size());
+    }
+
+    function isValidAllowedGenders(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 4 &&
+        arr.hasOnly(['Male', 'Female', 'Other', 'All']);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      let d = data;
+      return d.keys().hasOnly([
+        'id',
+        'fullName',
+        'email',
+        'role',
+        'state',
+        'district',
+        'age',
+        'gender',
+        'educationQualification',
+        'occupation',
+        'annualIncomeRange',
+        'interests',
+        'emailVerified',
+        'phoneNumber',
+        'preferredLanguage',
+        'reminderPrefs',
+        'createdAt',
+        'updatedAt',
+        'serverCreatedAt',
+        'serverUpdatedAt'
+      ]) &&
+      d.id == userId &&
+      d.fullName is string && d.fullName.size() >= 2 && d.fullName.size() <= 120 &&
+      d.email is string && d.email.size() <= 160 &&
+      d.role in ['citizen', 'admin'] &&
+      d.state is string && d.state.size() >= 2 && d.state.size() <= 80 &&
+      d.district is string && d.district.size() <= 100 &&
+      d.age is number && d.age >= 13 && d.age <= 105 &&
+      (!('gender' in d) || d.gender in ['Male', 'Female', 'Other']) &&
+      d.educationQualification is string && d.educationQualification.size() <= 100 &&
+      d.occupation is string && d.occupation.size() <= 100 &&
+      d.annualIncomeRange is string && d.annualIncomeRange.size() <= 80 &&
+      isValidTextList(d.interests, 15, '^[^¦]{1,80}(¦[^¦]{1,80})*$') &&
+      (!('emailVerified' in d) || d.emailVerified is bool) &&
+      (!('phoneNumber' in d) || (d.phoneNumber is string && d.phoneNumber.size() <= 24)) &&
+      (!('preferredLanguage' in d) || d.preferredLanguage in ['en', 'hi', 'kn']) &&
+      (!('reminderPrefs' in d) || isValidReminderPrefs(d.reminderPrefs)) &&
+      d.createdAt is string && d.createdAt.size() <= 40 &&
+      (!('updatedAt' in d) || (d.updatedAt is string && d.updatedAt.size() <= 40)) &&
+      d.serverCreatedAt is timestamp &&
+      d.serverUpdatedAt is timestamp;
+    }
+
+    function isValidReminderPrefs(rp) {
+      let r = rp;
+      return r is map &&
+        r.keys().hasOnly(['emailAlerts', 'deadlineDaysBefore', 'scholarshipUpdates', 'jobNotifications']) &&
+        (!('emailAlerts' in r) || r.emailAlerts is bool) &&
+        (!('deadlineDaysBefore' in r) || (r.deadlineDaysBefore is number && r.deadlineDaysBefore >= 1 && r.deadlineDaysBefore <= 30)) &&
+        (!('scholarshipUpdates' in r) || r.scholarshipUpdates is bool) &&
+        (!('jobNotifications' in r) || r.jobNotifications is bool);
+    }
+
+    function isValidUserProfileUpdate(next, prev, userId) {
+      let n = next;
+      let p = prev;
+      return isValidUserProfile(n, userId) &&
+        n.id == p.id &&
+        n.createdAt == p.createdAt &&
+        n.serverCreatedAt == p.serverCreatedAt &&
+        n.serverUpdatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            n.role == p.role &&
+            n.diff(p).affectedKeys().hasOnly([
+              'fullName',
+              'email',
+              'state',
+              'district',
+              'age',
+              'gender',
+              'educationQualification',
+              'occupation',
+              'annualIncomeRange',
+              'interests',
+              'emailVerified',
+              'phoneNumber',
+              'preferredLanguage',
+              'reminderPrefs',
+              'updatedAt',
+              'serverUpdatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+    }
+
+    function isValidFamilyMember(data, userId, memberId) {
+      let d = data;
+      return d.keys().toSet() == [
+        'id',
+        'ownerId',
+        'name',
+        'relation',
+        'age',
+        'gender',
+        'education',
+        'occupation',
+        'annualIncome',
+        'serverCreatedAt',
+        'serverUpdatedAt'
+      ].toSet() &&
+      d.id == memberId &&
+      d.ownerId == userId &&
+      d.name is string && d.name.size() >= 1 && d.name.size() <= 120 &&
+      d.relation in ['Parent', 'Spouse', 'Child', 'Sibling', 'Senior Dependent'] &&
+      d.age is number && d.age >= 0 && d.age <= 115 &&
+      d.gender in ['Male', 'Female', 'Other'] &&
+      d.education is string && d.education.size() <= 100 &&
+      d.occupation is string && d.occupation.size() <= 100 &&
+      d.annualIncome is number && d.annualIncome >= 0 && d.annualIncome <= 100000000 &&
+      d.serverCreatedAt is timestamp &&
+      d.serverUpdatedAt is timestamp;
+    }
+
+    function isValidFamilyMemberUpdate(next, prev, userId, memberId) {
+      let n = next;
+      let p = prev;
+      return isValidFamilyMember(n, userId, memberId) &&
+        n.id == p.id &&
+        n.ownerId == p.ownerId &&
+        n.serverCreatedAt == p.serverCreatedAt &&
+        n.serverUpdatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            n.diff(p).affectedKeys().hasOnly([
+              'name',
+              'relation',
+              'age',
+              'gender',
+              'education',
+              'occupation',
+              'annualIncome',
+              'serverUpdatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+    }
+
+    function isValidApplication(data, userId, applicationId) {
+      let d = data;
+      return d.keys().size() == 15 &&
+        d.id == applicationId &&
+        d.ownerId == userId &&
+        d.opportunityId.matches('(?s)^.{1,128}$') &&
+        d.opportunityType.matches('^(scheme|job)$') &&
+        d.title.matches('(?s)^.{2,200}$') &&
+        d.departmentOrOrg.matches('(?s)^.{0,160}$') &&
+        d.status.matches('^(Interested|Preparing Documents|Applied|Under Verification|Approved|Rejected)$') &&
+        d.applicationDate.matches('(?s)^.{0,40}$') &&
+        d.referenceNumber.matches('(?s)^.{0,100}$') &&
+        d.notes.matches('(?s)^.{0,1000}$') &&
+        d.followUpDate.matches('(?s)^.{0,40}$') &&
+        d.updatedAt.matches('(?s)^.{0,40}$') &&
+        isValidTimelineList15(d.timeline);
+    }
+
+    function isValidApplicationUpdate(next, prev, userId, applicationId) {
+      let n = next;
+      let p = prev;
+      return n.keys().size() == 15 &&
+        n.id == applicationId &&
+        n.ownerId == userId &&
+        n.serverUpdatedAt == request.time &&
+        (n.title == p.title || n.title.matches('(?s)^.{2,200}$')) &&
+        (n.departmentOrOrg == p.departmentOrOrg || n.departmentOrOrg.matches('(?s)^.{0,160}$')) &&
+        (n.status == p.status || n.status.matches('^(Interested|Preparing Documents|Applied|Under Verification|Approved|Rejected)$')) &&
+        (n.applicationDate == p.applicationDate || n.applicationDate.matches('(?s)^.{0,40}$')) &&
+        (n.referenceNumber == p.referenceNumber || n.referenceNumber.matches('(?s)^.{0,100}$')) &&
+        (n.notes == p.notes || n.notes.matches('(?s)^.{0,1000}$')) &&
+        (n.followUpDate == p.followUpDate || n.followUpDate.matches('(?s)^.{0,40}$')) &&
+        (n.updatedAt == p.updatedAt || n.updatedAt.matches('(?s)^.{0,40}$')) &&
+        (n.timeline == p.timeline || isValidTimelineList15(n.timeline)) &&
+        (
+          (
+            isOwner(userId) &&
+            !(p.status in ['Approved', 'Rejected']) &&
+            n.diff(p).affectedKeys().hasOnly(
+              n.status == p.status
+                ? ['applicationDate', 'referenceNumber', 'notes', 'followUpDate', 'updatedAt', 'serverUpdatedAt']
+                : ['status', 'applicationDate', 'referenceNumber', 'notes', 'followUpDate', 'updatedAt', 'timeline', 'serverUpdatedAt']
+            )
+          ) ||
+          (
+            isAdmin() &&
+            n.id == p.id &&
+            n.ownerId == p.ownerId &&
+            n.opportunityId == p.opportunityId &&
+            n.opportunityType == p.opportunityType &&
+            n.serverCreatedAt == p.serverCreatedAt
+          )
+        );
+    }
+
+    function isValidSavedState(data, userId) {
+      let d = data;
+      return d.keys().toSet() == [
+        'ownerId',
+        'savedSchemeIds',
+        'savedJobIds',
+        'checkedDocs',
+        'serverCreatedAt',
+        'serverUpdatedAt'
+      ].toSet() &&
+      d.ownerId == userId &&
+      isValidIdList200(d.savedSchemeIds) &&
+      isValidIdList200(d.savedJobIds) &&
+      d.checkedDocs is map &&
+      d.checkedDocs.keys().size() <= 300 &&
+      (d.checkedDocs.size() == 0 || d.checkedDocs.values().hasOnly([true, false])) &&
+      d.serverCreatedAt is timestamp &&
+      d.serverUpdatedAt is timestamp;
+    }
+
+    function isValidSavedStateUpdate(next, prev, userId) {
+      let n = next;
+      let p = prev;
+      return isValidSavedState(n, userId) &&
+        n.ownerId == p.ownerId &&
+        n.serverCreatedAt == p.serverCreatedAt &&
+        n.serverUpdatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            n.diff(p).affectedKeys().hasOnly([
+              'savedSchemeIds',
+              'savedJobIds',
+              'checkedDocs',
+              'serverUpdatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+    }
+
+    function isValidRecommendedOpportunity(opp) {
+      let o = opp;
+      let appUrl = o.get('applicationUrl', null);
+      let srcName = o.get('sourceName', null);
+      let srcUrl = o.get('sourceUrl', null);
+      return o.keys().hasOnly([
+          'id',
+          'title',
+          'category',
+          'topicalCategory',
+          'department',
+          'deadline',
+          'applicationUrl',
+          'sourceName',
+          'sourceUrl',
+          'isPortal',
+          'detailPath'
+        ]) &&
+        o.id.matches('(?s)^.{1,128}$') &&
+        o.title.matches('(?s)^.{1,200}$') &&
+        o.category.matches('^(scheme|job)$') &&
+        o.topicalCategory.matches('(?s)^.{1,80}$') &&
+        o.department.matches('(?s)^.{1,160}$') &&
+        o.deadline.matches('(?s)^.{1,60}$') &&
+        (appUrl == null || appUrl.matches('^(|https?://.{1,392})$')) &&
+        (srcName == null || srcName.matches('(?s)^.{0,160}$')) &&
+        (srcUrl == null || srcUrl.matches('^(|https?://.{1,392})$')) &&
+        o.isPortal is bool &&
+        o.detailPath.matches('^/(schemes|jobs)/.{1,191}$');
+    }
+
+    function isValidRecommendedOpportunitiesList(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 4 &&
+        (arr.size() < 1 || isValidRecommendedOpportunity(items[0])) &&
+        (arr.size() < 2 || isValidRecommendedOpportunity(items[1])) &&
+        (arr.size() < 3 || isValidRecommendedOpportunity(items[2])) &&
+        (arr.size() < 4 || isValidRecommendedOpportunity(items[3]));
+    }
+
+    function isValidFollowUpQuestion(question) {
+      let q = question;
+      return q.matches('(?s)^.{1,160}$');
+    }
+
+    function isValidFollowUpQuestionsList(items) {
+      let arr = items;
+      return arr is list &&
+        arr.size() <= 3 &&
+        (arr.size() < 1 || isValidFollowUpQuestion(items[0])) &&
+        (arr.size() < 2 || isValidFollowUpQuestion(items[1])) &&
+        (arr.size() < 3 || isValidFollowUpQuestion(items[2]));
+    }
+
+    function isValidChatMessage(data, userId, messageId) {
+      let d = data;
+      return d.keys().hasOnly([
+        'id',
+        'ownerId',
+        'role',
+        'content',
+        'clientTimestamp',
+        'clientOrder',
+        'createdAt',
+        'detectedLanguage',
+        'recommendedOpportunities',
+        'followUpQuestions',
+        'privacyRedacted'
+      ]) &&
+      d.id == messageId &&
+      d.ownerId == userId &&
+      d.role.matches('^(user|assistant)$') &&
+      d.content is string && d.content.size() >= 1 && d.content.size() <= 4000 &&
+      d.clientTimestamp.matches('(?s)^.{1,40}$') &&
+      d.clientOrder is number && d.clientOrder >= 0 &&
+      d.createdAt is timestamp &&
+      (!('detectedLanguage' in d) || d.detectedLanguage.matches('^(en|hi|kn)$')) &&
+      (!('recommendedOpportunities' in d) || isValidRecommendedOpportunitiesList(d.recommendedOpportunities)) &&
+      (!('followUpQuestions' in d) || isValidFollowUpQuestionsList(d.followUpQuestions)) &&
+      (!('privacyRedacted' in d) || d.privacyRedacted is bool);
+    }
+
+    function isValidEligibilityRules(er) {
+      let r = er;
+      let itemPat = '^[^¦]{1,300}(¦[^¦]{1,300})*$';
+      return r is map &&
+        r.keys().hasOnly([
+          'minAge',
+          'maxAge',
+          'maxIncome',
+          'allowedGenders',
+          'educationLevels',
+          'occupations',
+          'states'
+        ]) &&
+        (!('minAge' in r) || (r.minAge is number && r.minAge >= 0 && r.minAge <= 110)) &&
+        (!('maxAge' in r) || (r.maxAge is number && r.maxAge >= 0 && r.maxAge <= 120)) &&
+        (!('maxIncome' in r) || (r.maxIncome is number && r.maxIncome >= 0 && r.maxIncome <= 100000000)) &&
+        (!('allowedGenders' in r) || isValidAllowedGenders(r.allowedGenders)) &&
+        (!('educationLevels' in r) || isValidTextList(r.educationLevels, 12, itemPat)) &&
+        (!('occupations' in r) || isValidTextList(r.occupations, 12, itemPat)) &&
+        (!('states' in r) || isValidTextList(r.states, 12, itemPat));
+    }
+
+    function isValidScheme(data, schemeId, checkBenefits, checkRules, checkDocs, checkSteps, checkFaqs) {
+      let d = data;
+      let itemPat = '^[^¦]{1,300}(¦[^¦]{1,300})*$';
+      return d.keys().hasOnly([
+        'id',
+        'title',
+        'shortTitle',
+        'category',
+        'department',
+        'level',
+        'state',
+        'description',
+        'benefits',
+        'eligibilitySummary',
+        'eligibilityRules',
+        'requiredDocuments',
+        'applicationSteps',
+        'faqs',
+        'deadline',
+        'applicationStatus',
+        'officialWebsite',
+        'isDemoSample',
+        'verificationLabel',
+        'verifiedSource',
+        'isPublished',
+        'sourceFeed',
+        'discoveredAt',
+        'lastUpdated',
+        'serverCreatedAt',
+        'serverUpdatedAt'
+      ]) &&
+      d.id == schemeId &&
+      d.title.matches('(?s)^.{2,200}$') &&
+      (!('shortTitle' in d) || d.shortTitle.matches('(?s)^.{0,80}$')) &&
+      d.category in [
+        'Healthcare',
+        'Education',
+        'Agriculture',
+        'Housing',
+        'Women and Child Development',
+        'Employment',
+        'Business',
+        'Pension',
+        'Financial Assistance',
+        'Skill Development'
+      ] &&
+      d.department.matches('(?s)^.{2,160}$') &&
+      d.level in ['Central', 'State'] &&
+      d.state.matches('(?s)^.{2,80}$') &&
+      d.description is string && d.description.size() >= 2 && d.description.size() <= 1500 &&
+      (!checkBenefits || isValidTextList(d.benefits, 12, itemPat)) &&
+      d.eligibilitySummary.matches('(?s)^.{0,500}$') &&
+      (!checkRules || isValidEligibilityRules(d.eligibilityRules)) &&
+      (!checkDocs || isValidTextList(d.requiredDocuments, 12, itemPat)) &&
+      (!checkSteps || isValidTextList(d.applicationSteps, 12, itemPat)) &&
+      (!checkFaqs || isValidFaqList8(d.faqs)) &&
+      d.deadline.matches('(?s)^.{0,60}$') &&
+      d.applicationStatus in ['Open', 'Closing Soon', 'Upcoming'] &&
+      d.officialWebsite.matches('(?s)^.{0,400}$') &&
+      d.isDemoSample is bool &&
+      d.verificationLabel in ['Verified Official Portal', 'Demonstration Sample'] &&
+      d.verifiedSource is bool &&
+      d.isPublished is bool &&
+      (!('sourceFeed' in d) || d.sourceFeed.matches('(?s)^.{0,160}$')) &&
+      (!('discoveredAt' in d) || d.discoveredAt.matches('(?s)^.{0,40}$')) &&
+      d.lastUpdated.matches('(?s)^.{0,40}$');
+    }
+
+    function isValidSchemeUpdate(next, prev, schemeId) {
+      let n = next;
+      let p = prev;
+      return isValidScheme(
+          n,
+          schemeId,
+          n.benefits != p.benefits,
+          n.eligibilityRules != p.eligibilityRules,
+          n.requiredDocuments != p.requiredDocuments,
+          n.applicationSteps != p.applicationSteps,
+          n.faqs != p.faqs
+        ) &&
+        n.id == p.id &&
+        n.serverCreatedAt == p.serverCreatedAt &&
+        n.serverUpdatedAt == request.time &&
+        n.diff(p).affectedKeys().hasOnly([
+          'title',
+          'shortTitle',
+          'category',
+          'department',
+          'level',
+          'state',
+          'description',
+          'benefits',
+          'eligibilitySummary',
+          'eligibilityRules',
+          'requiredDocuments',
+          'applicationSteps',
+          'faqs',
+          'deadline',
+          'applicationStatus',
+          'officialWebsite',
+          'isDemoSample',
+          'verificationLabel',
+          'verifiedSource',
+          'isPublished',
+          'sourceFeed',
+          'discoveredAt',
+          'lastUpdated',
+          'serverUpdatedAt'
+        ]);
+    }
+
+    function isValidSchemeSyncLog(data, logId) {
+      let d = data;
+      return d.keys().toSet() == [
+        'id',
+        'syncedByUid',
+        'checkedAt',
+        'trigger',
+        'discoveredCount',
+        'publishedCount',
+        'sourcesChecked',
+        'isPublic',
+        'serverCreatedAt',
+        'serverUpdatedAt'
+      ].toSet() &&
+      d.id == logId &&
+      d.syncedByUid == request.auth.uid &&
+      d.checkedAt is string && d.checkedAt.size() <= 40 &&
+      d.trigger in ['manual', 'auto', 'seed'] &&
+      d.discoveredCount is number && d.discoveredCount >= 0 && d.discoveredCount <= 500 &&
+      d.publishedCount is number && d.publishedCount >= 0 && d.publishedCount <= 500 &&
+      isValidTextList(d.sourcesChecked, 12, '^[^¦]{1,160}(¦[^¦]{1,160})*$') &&
+      d.isPublic is bool &&
+      d.serverCreatedAt is timestamp &&
+      d.serverUpdatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admin markers: read-only for the admin UID itself, never client-writable
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    // Shared Government Schemes Catalog
+    match /schemes/{schemeId} {
+      allow get: if isValidId(schemeId) && (existing().isPublished == true || isAdmin());
+      allow list: if isVerifiedAdminToken() || resource.data.isPublished == true;
+
+      allow create: if isValidId(schemeId) &&
+        isVerifiedUser() &&
+        isAdmin() &&
+        isValidScheme(incoming(), schemeId, true, true, true, true, true) &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isValidId(schemeId) &&
+        isVerifiedUser() &&
+        isAdmin() &&
+        isValidSchemeUpdate(incoming(), existing(), schemeId);
+
+      allow delete: if isValidId(schemeId) && isVerifiedUser() && isAdmin();
+    }
+
+    // Government Feed Sync Audit Logs
+    match /schemeSyncLogs/{logId} {
+      allow get: if isValidId(logId) && (existing().isPublic == true || isAdmin());
+      allow list: if isVerifiedAdminToken() || resource.data.isPublic == true;
+
+      allow create: if isValidId(logId) &&
+        isVerifiedUser() &&
+        isAdmin() &&
+        isValidSchemeSyncLog(incoming(), logId) &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // Private Citizen Profile (PII isolated to owner or verified admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedAdminToken() || (isSignedIn() && resource.data.id == request.auth.uid);
+
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().role == 'citizen' &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserProfileUpdate(incoming(), existing(), userId);
+
+      allow delete: if isValidId(userId) && isVerifiedUser() && isAdmin();
+
+      // Family Members subcollection
+      match /familyMembers/{memberId} {
+        allow get: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerifiedAdminToken() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isValidId(userId) &&
+          isValidId(memberId) &&
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidFamilyMember(incoming(), userId, memberId) &&
+          incoming().serverCreatedAt == request.time &&
+          incoming().serverUpdatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(memberId) &&
+          isVerifiedUser() &&
+          isValidFamilyMemberUpdate(incoming(), existing(), userId, memberId);
+
+        allow delete: if isValidId(userId) && isValidId(memberId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Applications subcollection
+      match /applications/{applicationId} {
+        allow get: if isValidId(userId) && isValidId(applicationId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerifiedAdminToken() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isValidId(userId) &&
+          isValidId(applicationId) &&
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidApplication(incoming(), userId, applicationId) &&
+          incoming().serverCreatedAt == request.time &&
+          incoming().serverUpdatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(applicationId) &&
+          isVerifiedUser() &&
+          isValidApplicationUpdate(incoming(), existing(), userId, applicationId);
+
+        allow delete: if isValidId(userId) && isValidId(applicationId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Saved Bookmarks & Document Checklists subcollection
+      match /savedState/{stateId} {
+        allow get: if isValidId(userId) && isValidId(stateId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerifiedAdminToken() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isValidId(userId) &&
+          isValidId(stateId) &&
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidSavedState(incoming(), userId) &&
+          incoming().serverCreatedAt == request.time &&
+          incoming().serverUpdatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(stateId) &&
+          isVerifiedUser() &&
+          isValidSavedStateUpdate(incoming(), existing(), userId);
+
+        allow delete: if isValidId(userId) && isValidId(stateId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Private Citizen AI Chat History subcollection (strictly verified-owner-only)
+      match /chatMessages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && isVerifiedUser() && isOwner(userId);
+        allow list: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+          isValidId(messageId) &&
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidChatMessage(incoming(), userId, messageId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId) &&
+          isValidId(messageId) &&
+          isVerifiedUser() &&
+          isOwner(userId);
+      }
+    }
+  }
+}

@@ -1,0 +1,362 @@
+export type Language = 'en' | 'hi' | 'kn';
+
+export type SchemeCategory =
+  | 'Healthcare'
+  | 'Education'
+  | 'Agriculture'
+  | 'Housing'
+  | 'Women and Child Development'
+  | 'Employment'
+  | 'Business'
+  | 'Pension'
+  | 'Financial Assistance'
+  | 'Skill Development';
+
+export type JobCategory =
+  | 'UPSC'
+  | 'SSC'
+  | 'Banking'
+  | 'Railway'
+  | 'Defence'
+  | 'Police'
+  | 'State Government'
+  | 'Teaching'
+  | 'PSU'
+  | 'Apprenticeships';
+
+export type ApplicationStatus =
+  | 'Interested'
+  | 'Preparing Documents'
+  | 'Applied'
+  | 'Under Verification'
+  | 'Approved'
+  | 'Rejected';
+
+export type NotificationCategory =
+  | 'New Schemes'
+  | 'New Jobs'
+  | 'Deadlines'
+  | 'Scholarships'
+  | 'Important Updates'
+  | 'Saved Updates';
+
+export interface FAQItem {
+  question: string;
+  answer: string;
+}
+
+export interface ApiSource {
+  id: string;
+  name: string;
+  website_url: string | null;
+  source_type: string | null;
+  is_active: boolean | null;
+  last_checked_at: string | null;
+}
+
+export interface ApiEligibilityDetails {
+  summary?: string;
+  topicalCategory?: string;
+  criteria?: string[];
+  exclusions?: string[];
+  reservation?: string;
+  renewalCriteria?: string;
+  educationRequirement?: string;
+  incomeLimitInr?: number;
+  registrationFeeInr?: number;
+}
+
+export interface ApiBenefitsDetails {
+  summary?: string;
+  items?: string[];
+  coveredExpenses?: string[];
+  disbursementMode?: string;
+  annualSlots?: string | number;
+  helpline?: string[];
+  amountsInr?: Record<string, number>;
+  amountPerAnnumInr?: number;
+  maxDurationYears?: Record<string, number>;
+}
+
+export interface EmploymentPortal {
+  id: string;
+  title: string;
+  description: string;
+  department: string;
+  topicalCategory: string;
+  level: 'Central' | 'State';
+  state: string;
+  stateScope: string;
+  benefitsSummary: string;
+  services: string[];
+  disbursementMode?: string;
+  eligibilitySummary: string;
+  eligibilityCriteria: string[];
+  registrationFeeInr?: number;
+  applicationUrl: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  sourceLastCheckedAt?: string;
+  lastVerifiedAt?: string;
+  verifiedSource: boolean;
+  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+}
+
+export interface Scheme {
+  id: string;
+  title: string;
+  shortTitle?: string;
+  category: SchemeCategory;
+  department: string;
+  level: 'Central' | 'State';
+  state: string; // 'All India' or specific state
+  description: string;
+  benefits: string[];
+  eligibilitySummary: string;
+  eligibilityRules: {
+    minAge?: number;
+    maxAge?: number;
+    maxIncome?: number; // annual family income in INR
+    allowedGenders?: Array<'Male' | 'Female' | 'Other' | 'All'>;
+    educationLevels?: string[];
+    occupations?: string[];
+    states?: string[];
+  };
+  requiredDocuments: string[];
+  applicationSteps: string[];
+  faqs: FAQItem[];
+  deadline: string; // ISO date string or 'Ongoing'
+  applicationStatus: 'Open' | 'Closing Soon' | 'Upcoming';
+  officialWebsite: string;
+  isDemoSample: boolean;
+  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+  verifiedSource: boolean;
+  isPublished?: boolean;
+  sourceFeed?: string;
+  discoveredAt?: string;
+  lastUpdated: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  sourceLastCheckedAt?: string;
+  lastVerifiedAt?: string;
+  apiEligibility?: ApiEligibilityDetails;
+  apiBenefits?: ApiBenefitsDetails;
+  fromApi?: boolean;
+}
+
+export interface SchemeFeedHeadline {
+  title: string;
+  link: string;
+  pubDate: string;
+  feedName: string;
+}
+
+export interface SchemeSyncGroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface SchemeFeedState {
+  status: 'idle' | 'syncing' | 'ready' | 'error';
+  lastCheckedAt: string | null;
+  nextAutoCheckAt: string | null;
+  lastTrigger: 'startup' | 'scheduled' | 'manual' | null;
+  sourcesChecked: string[];
+  rssHeadlines: SchemeFeedHeadline[];
+  groundingSources: SchemeSyncGroundingSource[];
+  discoveredSchemes: Scheme[];
+  error?: string | null;
+}
+
+export interface GovJob {
+  id: string;
+  title: string;
+  organization: string;
+  category: JobCategory;
+  level: 'Central' | 'State';
+  state: string;
+  vacancies: number | string;
+  qualification: string;
+  minQualificationLevel: '10th' | '12th' | 'Diploma' | 'Graduate' | 'Postgraduate';
+  ageLimit: string;
+  salaryInfo: string;
+  openingDate: string;
+  closingDate: string; // ISO date
+  applicationFee: string;
+  officialNotificationUrl: string;
+  applyUrl: string;
+  selectionProcess: string[];
+  description: string;
+  isDemoSample: boolean;
+  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+  verifiedSource: boolean;
+}
+
+export interface FamilyMember {
+  id: string;
+  name: string;
+  relation: 'Parent' | 'Spouse' | 'Child' | 'Sibling' | 'Senior Dependent';
+  age: number;
+  gender: 'Male' | 'Female' | 'Other';
+  education: string;
+  occupation: string;
+  annualIncome: number;
+}
+
+export interface ReminderPreferences {
+  emailAlerts: boolean;
+  deadlineDaysBefore: number;
+  scholarshipUpdates: boolean;
+  jobNotifications: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  role: 'citizen' | 'admin';
+  state: string;
+  district: string;
+  age: number;
+  gender?: 'Male' | 'Female' | 'Other';
+  educationQualification: string;
+  occupation: string;
+  annualIncomeRange: string;
+  interests: string[];
+  familyMembers: FamilyMember[];
+  emailVerified?: boolean;
+  phoneNumber?: string;
+  preferredLanguage?: Language;
+  reminderPrefs?: ReminderPreferences;
+  createdAt: string;
+}
+
+export interface ApplicationItem {
+  id: string;
+  opportunityId: string;
+  opportunityType: 'scheme' | 'job';
+  title: string;
+  departmentOrOrg: string;
+  status: ApplicationStatus;
+  applicationDate: string;
+  referenceNumber: string;
+  notes: string;
+  followUpDate: string;
+  updatedAt: string;
+  timeline: {
+    status: ApplicationStatus;
+    date: string;
+    note: string;
+  }[];
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  date: string;
+  read: boolean;
+  relatedId?: string;
+  relatedType?: 'scheme' | 'job' | 'community';
+  isDemoSample: boolean;
+}
+
+export interface CommunityEvent {
+  id: string;
+  title: string;
+  type: 'Health Camp' | 'Scholarship Awareness' | 'Registration Camp' | 'State Announcement' | 'District Opportunity';
+  state: string;
+  district: string;
+  location: string;
+  date: string;
+  time: string;
+  description: string;
+  registrationInfo: string;
+  organizer: string;
+  registeredCount: number;
+  isDemoSample: boolean;
+}
+
+export interface CommunityReport {
+  id: string;
+  targetTitle: string;
+  targetType: 'scheme' | 'job' | 'community';
+  targetId: string;
+  reason: string;
+  details: string;
+  reporterEmail: string;
+  createdAt: string;
+  status: 'Pending Review' | 'Verified & Updated' | 'Dismissed';
+}
+
+export interface CSCItem {
+  id: string;
+  name: string;
+  state: string;
+  district: string;
+  address: string;
+  hours: string;
+  services: string[];
+  phone: string;
+}
+
+export interface EligibilityInput {
+  age: number;
+  gender: 'Male' | 'Female' | 'Other' | 'Prefer not to say';
+  state: string;
+  district: string;
+  qualification: string;
+  educationStatus: 'Currently Studying' | 'Completed' | 'Not Enrolled';
+  incomeRange: 'Below 1.5 Lakh' | '1.5 - 3 Lakh' | '3 - 6 Lakh' | '6 - 10 Lakh' | 'Above 10 Lakh';
+  occupation: string;
+  interests: string[];
+}
+
+export type EligibilityMatchStatus = 'Potential Match' | 'Needs Verification' | 'Not Eligible';
+
+export interface EligibilityResult {
+  scheme: Scheme;
+  status: EligibilityMatchStatus;
+  reasons: string[];
+  missingRequirements: string[];
+  score: number;
+}
+
+export interface ChatRecommendedOpportunity {
+  id: string;
+  title: string;
+  category: 'scheme' | 'job';
+  topicalCategory: string;
+  department: string;
+  deadline: string;
+  applicationUrl: string | null;
+  sourceName: string | null;
+  sourceUrl: string | null;
+  isPortal: boolean;
+  detailPath: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  detectedLanguage?: Language;
+  recommendedOpportunities?: ChatRecommendedOpportunity[];
+  followUpQuestions?: string[];
+  error?: boolean;
+  failedQuery?: string;
+  privacyRedacted?: boolean;
+  recommendedSchemes?: { id: string; title: string; department: string }[];
+  recommendedJobs?: { id: string; title: string; organization: string }[];
+}
+
+export interface FeedbackItem {
+  id: string;
+  rating: number;
+  comment: string;
+  category: string;
+  userName: string;
+  createdAt: string;
+}

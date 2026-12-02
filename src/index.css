@@ -1,0 +1,156 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Poppins", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-sans: "Inter", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --js-navy: #15345B;
+  --js-navy-secondary: #204A78;
+  --js-saffron: #F29D38;
+  --js-teal: #168C83;
+  --js-bg-main: #F5F7FA;
+  --js-bg-card: #FFFFFF;
+  --js-bg-lightblue: #E7EEF7;
+  --js-bg-teal-subtle: #E8F5F2;
+  --js-text-primary: #243449;
+  --js-text-secondary: #66758A;
+  --js-text-muted: #94A3B8;
+  --js-border: #E2E8F0;
+  --js-success: #21865B;
+  --js-warning: #D99527;
+  --js-error: #D94B4B;
+  --js-info: #356AC3;
+}
+
+.dark {
+  --js-bg-main: #101B2B;
+  --js-bg-card: #19283B;
+  --js-bg-lightblue: #1E324B;
+  --js-bg-teal-subtle: #132F35;
+  --js-text-primary: #F1F5F9;
+  --js-text-secondary: #AAB8C8;
+  --js-text-muted: #7C8FA6;
+  --js-border: #26384F;
+  --js-teal: #2CB6A7;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color: var(--js-text-primary);
+    background-color: var(--js-bg-main);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  input, select, textarea {
+    border-radius: 10px;
+  }
+}
+
+.js-card {
+  background-color: var(--js-bg-card);
+  border: 1px solid var(--js-border);
+  border-radius: 15px;
+  box-shadow: 0 1px 3px rgba(21, 52, 91, 0.05);
+}
+
+.dark .js-card {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.js-btn-primary {
+  background-color: #F29D38;
+  color: #15345B;
+  border-radius: 11px;
+  font-weight: 600;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.js-btn-primary:hover {
+  background-color: #e48e26;
+}
+
+.js-btn-secondary {
+  background-color: #168C83;
+  color: #FFFFFF;
+  border-radius: 11px;
+  font-weight: 600;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.js-btn-secondary:hover {
+  background-color: #12776f;
+}
+
+html.large-text {
+  font-size: 18px;
+}
+
+html.high-contrast body {
+  background-color: #FFFFFF;
+  color: #0B192C;
+}
+
+html.dark.high-contrast body {
+  background-color: #09111C;
+  color: #FFFFFF;
+}
+
+html.high-contrast a,
+html.high-contrast button {
+  text-decoration-thickness: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Smooth color/surface crossfade during theme switching without interfering with switch spring motion */
+html.theme-transition,
+html.theme-transition *:not(.theme-toggle-track):not(.theme-toggle-thumb):not(.theme-toggle-icon) {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow !important;
+  transition-duration: 320ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.theme-toggle-track {
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-toggle-thumb {
+  transition:
+    transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 260ms ease,
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-toggle-icon {
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

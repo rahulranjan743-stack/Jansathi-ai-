@@ -1,0 +1,639 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Citizen profile and preferences isolated per authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Citizen full name.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (PII).",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["citizen", "admin"],
+          "description": "Account role; client writes restricted to citizen."
+        },
+        "state": {
+          "type": "string",
+          "description": "Indian state or UT of residence.",
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "description": "District of residence.",
+          "maxLength": 100
+        },
+        "age": {
+          "type": "number",
+          "description": "Citizen age in years."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female", "Other"],
+          "description": "Optional gender selection."
+        },
+        "educationQualification": {
+          "type": "string",
+          "description": "Highest education qualification.",
+          "maxLength": 100
+        },
+        "occupation": {
+          "type": "string",
+          "description": "Primary occupation.",
+          "maxLength": 100
+        },
+        "annualIncomeRange": {
+          "type": "string",
+          "description": "Annual household income bracket.",
+          "maxLength": 80
+        },
+        "interests": {
+          "type": "array",
+          "description": "Bounded list of scheme interest categories (max 15)."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the user's email has been verified."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Optional verified phone number (PII).",
+          "maxLength": 24
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "hi", "kn"],
+          "description": "Preferred UI language for the citizen."
+        },
+        "reminderPrefs": {
+          "type": "object",
+          "description": "Notification and deadline reminder preferences."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO date when profile was created.",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO date when profile was last updated.",
+          "maxLength": 40
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp at creation."
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp at last update."
+        }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "email",
+        "role",
+        "state",
+        "district",
+        "age",
+        "educationQualification",
+        "occupation",
+        "annualIncomeRange",
+        "interests",
+        "createdAt",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Household member record owned by a citizen for scheme eligibility discovery.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "relation": {
+          "type": "string",
+          "enum": ["Parent", "Spouse", "Child", "Sibling", "Senior Dependent"]
+        },
+        "age": {
+          "type": "number"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female", "Other"]
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "occupation": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "annualIncome": {
+          "type": "number"
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "relation",
+        "age",
+        "gender",
+        "education",
+        "occupation",
+        "annualIncome",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "ApplicationItem": {
+      "title": "ApplicationItem",
+      "description": "Tracked government scheme or recruitment application owned by a citizen.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "opportunityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "opportunityType": {
+          "type": "string",
+          "enum": ["scheme", "job"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "departmentOrOrg": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Interested",
+            "Preparing Documents",
+            "Applied",
+            "Under Verification",
+            "Approved",
+            "Rejected"
+          ]
+        },
+        "applicationDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "referenceNumber": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "followUpDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "timeline": {
+          "type": "array",
+          "description": "Bounded timeline history (max 15 entries)."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "opportunityId",
+        "opportunityType",
+        "title",
+        "departmentOrOrg",
+        "status",
+        "applicationDate",
+        "referenceNumber",
+        "notes",
+        "followUpDate",
+        "updatedAt",
+        "timeline",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "SavedState": {
+      "title": "SavedState",
+      "description": "Saved scheme/job bookmarks and checked document IDs per citizen.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedSchemeIds": {
+          "type": "array"
+        },
+        "savedJobIds": {
+          "type": "array"
+        },
+        "checkedDocs": {
+          "type": "object"
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "savedSchemeIds",
+        "savedJobIds",
+        "checkedDocs",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "PII-redacted citizen AI assistant conversation message stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "clientTimestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "clientOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "detectedLanguage": {
+          "type": "string",
+          "enum": ["en", "hi", "kn"]
+        },
+        "recommendedOpportunities": {
+          "type": "array",
+          "description": "Bounded recommended verified opportunity links (max 4)."
+        },
+        "followUpQuestions": {
+          "type": "array",
+          "description": "Bounded suggested follow-up prompts (max 3)."
+        },
+        "privacyRedacted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "role",
+        "content",
+        "clientTimestamp",
+        "clientOrder",
+        "createdAt"
+      ]
+    },
+    "AdminRoleMarker": {
+      "title": "AdminRoleMarker",
+      "description": "Server/console-managed admin marker document keyed by admin UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        }
+      },
+      "required": ["uid", "email"]
+    },
+    "Scheme": {
+      "title": "Scheme",
+      "description": "Government welfare scheme or scholarship record stored in the shared catalog.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "shortTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Healthcare",
+            "Education",
+            "Agriculture",
+            "Housing",
+            "Women and Child Development",
+            "Employment",
+            "Business",
+            "Pension",
+            "Financial Assistance",
+            "Skill Development"
+          ]
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Central", "State"]
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "benefits": {
+          "type": "array",
+          "description": "Bounded benefit bullets (max 12)."
+        },
+        "eligibilitySummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "eligibilityRules": {
+          "type": "object",
+          "description": "Structured eligibility rule parameters."
+        },
+        "requiredDocuments": {
+          "type": "array",
+          "description": "Bounded required document list (max 12)."
+        },
+        "applicationSteps": {
+          "type": "array",
+          "description": "Bounded step-by-step instructions (max 12)."
+        },
+        "faqs": {
+          "type": "array",
+          "description": "Bounded FAQ entries (max 8)."
+        },
+        "deadline": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "applicationStatus": {
+          "type": "string",
+          "enum": ["Open", "Closing Soon", "Upcoming"]
+        },
+        "officialWebsite": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "isDemoSample": {
+          "type": "boolean"
+        },
+        "verificationLabel": {
+          "type": "string",
+          "enum": ["Verified Official Portal", "Demonstration Sample"]
+        },
+        "verifiedSource": {
+          "type": "boolean"
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Only published schemes are readable by citizens and public queries."
+        },
+        "sourceFeed": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "discoveredAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastUpdated": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "department",
+        "level",
+        "state",
+        "description",
+        "benefits",
+        "eligibilitySummary",
+        "eligibilityRules",
+        "requiredDocuments",
+        "applicationSteps",
+        "faqs",
+        "deadline",
+        "applicationStatus",
+        "officialWebsite",
+        "isDemoSample",
+        "verificationLabel",
+        "verifiedSource",
+        "isPublished",
+        "lastUpdated",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "SchemeSyncLog": {
+      "title": "SchemeSyncLog",
+      "description": "Audit log of automatic or admin-triggered government scheme feed sync runs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syncedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "checkedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "trigger": {
+          "type": "string",
+          "enum": ["manual", "auto", "seed"]
+        },
+        "discoveredCount": {
+          "type": "number"
+        },
+        "publishedCount": {
+          "type": "number"
+        },
+        "sourcesChecked": {
+          "type": "array"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "syncedByUid",
+        "checkedAt",
+        "trigger",
+        "discoveredCount",
+        "publishedCount",
+        "sourcesChecked",
+        "isPublic",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private citizen profile document accessible only to the owning user or verified admin."
+    },
+    "/users/{userId}/familyMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Household family members owned by {userId}."
+    },
+    "/users/{userId}/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/ApplicationItem" },
+      "description": "Tracked scheme and recruitment applications owned by {userId}."
+    },
+    "/users/{userId}/savedState/{stateId}": {
+      "schema": { "$ref": "#/entities/SavedState" },
+      "description": "Bookmarked schemes, jobs, and checked document lists owned by {userId}."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "PII-redacted AI assistant chat history owned strictly by {userId}."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRoleMarker" },
+      "description": "Read-only admin membership markers; client writes denied."
+    },
+    "/schemes/{schemeId}": {
+      "schema": { "$ref": "#/entities/Scheme" },
+      "description": "Shared government scheme catalog. Published items are readable by all citizens; writes strictly restricted to verified admins."
+    },
+    "/schemeSyncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SchemeSyncLog" },
+      "description": "Latest government scheme feed synchronization audit entries."
+    }
+  }
+}

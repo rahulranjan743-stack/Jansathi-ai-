@@ -1,0 +1,608 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Search, Scale, X, RotateCcw, FileCheck2, RefreshCw, Database, AlertCircle } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { EDUCATION_LEVELS, INDIAN_STATES, SCHEME_CATEGORIES } from '../data/constants';
+import { filterSchemes } from '../utils/filterUtils';
+import { SchemeCard } from '../components/SchemeCard';
+import { ScamAwarenessBanner } from '../components/ScamAwarenessBanner';
+import { fetchOpportunities, mapOpportunityToScheme } from '../services/opportunitiesService';
+import type { Scheme } from '../types';
+
+export const SchemesPage: React.FC = () => {
+  const {
+    compareIds,
+    toggleCompareScheme,
+    clearCompare,
+    checkedDocs,
+    toggleDocCheck,
+  } = useApp();
+  const [searchParams] = useSearchParams();
+
+  const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [debouncedQuery, setDebouncedQuery] = useState(searchParams.get('q') || '');
+  const [category, setCategory] = useState(searchParams.get('category') || 'All');
+  const [state, setState] = useState('All');
+  const [level, setLevel] = useState<'All' | 'Central' | 'State'>('All');
+  const [ageGroup, setAgeGroup] = useState('All');
+  const [education, setEducation] = useState('All');
+  const [incomeRange, setIncomeRange] = useState('All');
+  const [gender, setGender] = useState('All');
+  const [applicationStatus, setApplicationStatus] = useState('All');
+
+  const [apiSchemes, setApiSchemes] = useState<Scheme[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [showDocChecklist, setShowDocChecklist] = useState(false);
+
+  useEffect(() => {
+    const urlCat = searchParams.get('category');
+    const urlQ = searchParams.get('q');
+    if (urlCat) setCategory(urlCat);
+    if (urlQ !== null) {
+      setQuery(urlQ);
+      setDebouncedQuery(urlQ);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const loadSchemes = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const stateScope =
+          level === 'Central' ? 'national' : level === 'State' ? 'state' : undefined;
+
+        const payload = await fetchOpportunities(
+          {
+            category: 'scheme',
+            include_sources: true,
+            state: state !== 'All' ? state : undefined,
+            state_scope: stateScope,
+            include_national: state !== 'All' ? level !== 'State' : undefined,
+            q: debouncedQuery.trim() || undefined,
+          },
+          signal,
+        );
+
+        const mapped = payload.opportunities
+          .filter((opp) => (opp.category || '').trim().toLowerCase() === 'scheme')
+          .map(mapOpportunityToScheme);
+        setApiSchemes(mapped);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch verified government schemes right now.';
+        setError(message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [debouncedQuery, level, state],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadSchemes(controller.signal);
+    return () => controller.abort();
+  }, [loadSchemes, reloadNonce]);
+
+  const filtered = useMemo(
+    () =>
+      filterSchemes(apiSchemes, {
+        query,
+        category,
+        state,
+        level,
+        ageGroup,
+        education,
+        incomeRange,
+        gender,
+        applicationStatus,
+      }),
+    [apiSchemes, query, category, state, level, ageGroup, education, incomeRange, gender, applicationStatus],
+  );
+
+  const comparedSchemes = apiSchemes.filter((s) => compareIds.includes(s.id));
+
+  const resetFilters = () => {
+    setQuery('');
+    setDebouncedQuery('');
+    setCategory('All');
+    setState('All');
+    setLevel('All');
+    setAgeGroup('All');
+    setEducation('All');
+    setIncomeRange('All');
+    setGender('All');
+    setApplicationStatus('All');
+  };
+
+  const commonDocs = [
+    'Government Photo ID (for official portal / CSC verification)',
+    'State Residence / Domicile Certificate',
+    'Valid Annual Family Income Certificate',
+    'Ration Card / Family Registry Copy',
+    'Recent Passport-Size Photographs',
+    'Academic Marksheet & Bonafide Certificate (for students)',
+    'Active Bank Account Passbook (for DBT transfers)',
+  ];
+
+  return (
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[#E2E8F0] dark:border-[#26384F]">
+        <div>
+          <h1 className="font-display text-3xl font-bold text-[#15345B] dark:text-[#F1F5F9]">
+            AI Scheme Finder
+          </h1>
+          <p className="mt-1.5 text-sm text-[#66758A] dark:text-[#AAB8C8]">
+            Browse verified Central and State welfare schemes, scholarships, and financial assistance programs from official government portals.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-[11px] bg-[#168C83] hover:bg-[#12776f] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {loading ? 'Loading Schemes…' : 'Refresh Catalog'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDocChecklist(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-[11px] border border-[#E2E8F0] dark:border-[#26384F] bg-white dark:bg-[#19283B] text-xs font-semibold text-[#15345B] dark:text-[#F1F5F9] hover:border-[#168C83] cursor-pointer"
+          >
+            <FileCheck2 className="w-4 h-4 text-[#168C83] dark:text-[#2CB6A7]" />
+            Document Checklist
+          </button>
+          {compareIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowCompareModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[11px] bg-[#F29D38] hover:bg-[#e38d27] text-[#15345B] text-xs font-bold cursor-pointer tabular-nums"
+            >
+              <Scale className="w-4 h-4" />
+              Compare Selected ({compareIds.length}/3)
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Verified API Status Strip */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[#66758A] dark:text-[#AAB8C8]">
+          <Database className="w-3.5 h-3.5 text-[#168C83] dark:text-[#2CB6A7]" />
+          <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">
+            {loading && apiSchemes.length === 0
+              ? 'Loading verified opportunities…'
+              : `Verified Official Schemes (${apiSchemes.length} active)`}
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline">·</span>
+          <span>Source: Verified Govt Portals</span>
+        </div>
+        {loading && apiSchemes.length > 0 && (
+          <span role="status" className="font-medium text-[#168C83] dark:text-[#2CB6A7]">
+            Updating results…
+          </span>
+        )}
+      </div>
+
+      {/* Category segmented bar */}
+      <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-2" role="group" aria-label="Scheme categories">
+        <button
+          type="button"
+          onClick={() => setCategory('All')}
+          className={`px-3.5 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            category === 'All'
+              ? 'bg-[#168C83] text-white'
+              : 'bg-white dark:bg-[#19283B] border border-[#E2E8F0] dark:border-[#26384F] text-[#243449] dark:text-[#AAB8C8] hover:border-[#168C83]'
+          }`}
+        >
+          All Categories
+        </button>
+        {SCHEME_CATEGORIES.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setCategory(cat)}
+            className={`px-3.5 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              category === cat
+                ? 'bg-[#168C83] text-white'
+                : 'bg-white dark:bg-[#19283B] border border-[#E2E8F0] dark:border-[#26384F] text-[#243449] dark:text-[#AAB8C8] hover:border-[#168C83]'
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      {/* Search & Filter Panel */}
+      <section aria-label="Filter controls" className="mt-4 js-card p-4 sm:p-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="sm:col-span-2">
+            <label htmlFor="scheme-search" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              Search Schemes
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <input
+                id="scheme-search"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search by title, ministry, scholarship, or benefit..."
+                className="w-full pl-9 pr-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#168C83]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="filter-level" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              Government Level
+            </label>
+            <select
+              id="filter-level"
+              value={level}
+              onChange={(e) => setLevel(e.target.value as 'All' | 'Central' | 'State')}
+              className="w-full px-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+            >
+              <option value="All">All (Central & State)</option>
+              <option value="Central">Central Government</option>
+              <option value="State">State Government</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="filter-state" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              State
+            </label>
+            <select
+              id="filter-state"
+              value={state}
+              onChange={(e) => setState(e.target.value)}
+              className="w-full px-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+            >
+              <option value="All">All States</option>
+              {INDIAN_STATES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="filter-age" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              Age Group
+            </label>
+            <select
+              id="filter-age"
+              value={ageGroup}
+              onChange={(e) => setAgeGroup(e.target.value)}
+              className="w-full px-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+            >
+              <option value="All">All Age Groups</option>
+              <option value="Under 18">Under 18</option>
+              <option value="18 - 35">18 – 35 years</option>
+              <option value="36 - 59">36 – 59 years</option>
+              <option value="60+ Senior">60+ Senior Citizens</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="filter-edu" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              Education
+            </label>
+            <select
+              id="filter-edu"
+              value={education}
+              onChange={(e) => setEducation(e.target.value)}
+              className="w-full px-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+            >
+              <option value="All">Any Education</option>
+              {EDUCATION_LEVELS.map((ed) => (
+                <option key={ed} value={ed}>
+                  {ed}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="filter-income" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+              Family Income Range
+            </label>
+            <select
+              id="filter-income"
+              value={incomeRange}
+              onChange={(e) => setIncomeRange(e.target.value)}
+              className="w-full px-3 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+            >
+              <option value="All">All Income Brackets</option>
+              <option value="Up to 2.5 Lakh">Up to ₹2.5 Lakh</option>
+              <option value="2.5 - 6 Lakh">₹2.5 – ₹6 Lakh</option>
+              <option value="Above 6 Lakh">Above ₹6 Lakh</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="filter-gender" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                Gender
+              </label>
+              <select
+                id="filter-gender"
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+              >
+                <option value="All">All</option>
+                <option value="Female">Female</option>
+                <option value="Male">Male</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="filter-status" className="block text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                Status
+              </label>
+              <select
+                id="filter-status"
+                value={applicationStatus}
+                onChange={(e) => setApplicationStatus(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-sm text-[#243449] dark:text-[#F1F5F9]"
+              >
+                <option value="All">All</option>
+                <option value="Open">Open</option>
+                <option value="Closing Soon">Closing Soon</option>
+                <option value="Upcoming">Upcoming</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 pt-3 border-t border-[#E2E8F0] dark:border-[#26384F] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <p className="text-[#66758A] dark:text-[#AAB8C8] tabular-nums">
+            Showing <span className="font-bold text-[#15345B] dark:text-[#F1F5F9]">{filtered.length}</span> verified schemes
+          </p>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="inline-flex items-center gap-1.5 text-[#168C83] dark:text-[#2CB6A7] font-semibold hover:underline cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Reset all filters
+          </button>
+        </div>
+      </section>
+
+      {/* Error State */}
+      {error && (
+        <div
+          role="alert"
+          className="mt-6 js-card p-6 border-[#D94B4B]/40 bg-[#FEF2F2] dark:bg-[#2A161B] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-[#D94B4B] dark:text-[#F87171] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display text-sm font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                Could not load verified schemes
+              </h2>
+              <p className="mt-1 text-xs text-[#66758A] dark:text-[#CBD5E1]">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="px-4 py-2 rounded-[11px] bg-[#15345B] hover:bg-[#204A78] text-white text-xs font-semibold shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Loading Skeleton */}
+      {loading && apiSchemes.length === 0 ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading verified government schemes"
+          className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+        >
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="js-card p-5 animate-pulse space-y-3">
+              <div className="h-3.5 w-40 rounded bg-[#E2E8F0] dark:bg-[#26384F]" />
+              <div className="h-5 w-4/5 rounded bg-[#E2E8F0] dark:bg-[#26384F]" />
+              <div className="h-3 w-3/5 rounded bg-[#E2E8F0] dark:bg-[#26384F]" />
+              <div className="h-12 w-full rounded bg-[#E2E8F0] dark:bg-[#26384F]" />
+              <div className="h-8 w-full rounded bg-[#E2E8F0] dark:bg-[#26384F]" />
+            </div>
+          ))}
+        </div>
+      ) : !error && filtered.length === 0 ? (
+        <div className="mt-8 js-card p-10 text-center">
+          <h2 className="font-display text-lg font-bold text-[#15345B] dark:text-[#F1F5F9]">No matching verified schemes found</h2>
+          <p className="mt-1 text-sm text-[#66758A] dark:text-[#AAB8C8]">
+            Try clearing one or more filters or switching State to All States.
+          </p>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="mt-4 px-5 py-2.5 rounded-[11px] bg-[#F29D38] text-[#15345B] text-sm font-bold hover:bg-[#e38d27] cursor-pointer"
+          >
+            Clear Filters
+          </button>
+        </div>
+      ) : (
+        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filtered.map((scheme) => (
+            <SchemeCard key={scheme.id} scheme={scheme} showCompare />
+          ))}
+        </div>
+      )}
+
+      <div className="mt-10">
+        <ScamAwarenessBanner />
+      </div>
+
+      {/* Scheme Comparison Modal */}
+      {showCompareModal && (
+        <div className="fixed inset-0 z-50 bg-[#101B2B]/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Scheme Comparison">
+          <div className="js-card max-w-4xl w-full max-h-[85vh] overflow-auto p-6">
+            <div className="flex items-center justify-between pb-4 border-b border-[#E2E8F0] dark:border-[#26384F]">
+              <h2 className="font-display text-xl font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                Scheme Side-by-Side Comparison
+              </h2>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearCompare();
+                    setShowCompareModal(false);
+                  }}
+                  className="text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] hover:text-[#D94B4B] cursor-pointer"
+                >
+                  Clear All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompareModal(false)}
+                  aria-label="Close comparison"
+                  className="p-1.5 rounded-lg hover:bg-[#F5F7FA] dark:hover:bg-[#1E324B] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {comparedSchemes.length === 0 ? (
+              <p className="py-8 text-sm text-[#66758A] dark:text-[#AAB8C8] text-center">
+                Select up to 3 schemes using the Compare button on scheme cards.
+              </p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] dark:border-[#26384F]">
+                      <th className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8] w-36">Criteria</th>
+                      {comparedSchemes.map((s) => (
+                        <th key={s.id} className="py-3 px-3 font-bold text-[#15345B] dark:text-[#F1F5F9] min-w-[200px]">
+                          <div className="flex items-start justify-between gap-2">
+                            <span>{s.shortTitle || s.title}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompareScheme(s.id)}
+                              aria-label={`Remove ${s.title} from comparison`}
+                              className="text-[#94A3B8] hover:text-[#D94B4B] cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#26384F] text-xs">
+                    <tr>
+                      <td className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8]">Category / Level</td>
+                      {comparedSchemes.map((s) => (
+                        <td key={s.id} className="py-3 px-3 text-[#243449] dark:text-[#E2E8F0]">
+                          {s.category} · {s.level} ({s.state})
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8]">Primary Benefit</td>
+                      {comparedSchemes.map((s) => (
+                        <td key={s.id} className="py-3 px-3 text-[#243449] dark:text-[#E2E8F0]">{s.benefits[0] || s.description}</td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8]">Income Limit</td>
+                      {comparedSchemes.map((s) => (
+                        <td key={s.id} className="py-3 px-3 font-mono tabular-nums text-[#243449] dark:text-[#E2E8F0]">
+                          {s.eligibilityRules.maxIncome ? `Up to ₹${s.eligibilityRules.maxIncome.toLocaleString('en-IN')}` : 'Check official portal'}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8]">Official Source</td>
+                      {comparedSchemes.map((s) => (
+                        <td key={s.id} className="py-3 px-3 text-[#66758A] dark:text-[#AAB8C8]">
+                          {s.sourceName || s.department}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-3 pr-4 font-semibold text-[#66758A] dark:text-[#AAB8C8]">Deadline</td>
+                      {comparedSchemes.map((s) => (
+                        <td key={s.id} className="py-3 px-3 font-mono tabular-nums text-[#15345B] dark:text-[#F1F5F9] font-semibold">{s.deadline}</td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* General Document Readiness Checklist Modal */}
+      {showDocChecklist && (
+        <div className="fixed inset-0 z-50 bg-[#101B2B]/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Document Readiness Checklist">
+          <div className="js-card max-w-lg w-full p-6">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0] dark:border-[#26384F]">
+              <h2 className="font-display text-lg font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                Citizen Document Readiness Checklist
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowDocChecklist(false)}
+                aria-label="Close document checklist"
+                className="p-1.5 rounded-lg hover:bg-[#F5F7FA] dark:hover:bg-[#1E324B] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+              Track certificates you already have ready before visiting official portals or a Common Service Centre. Saved locally on this device.
+            </p>
+            <div className="mt-4 space-y-2.5">
+              {commonDocs.map((doc) => {
+                const checked = Boolean(checkedDocs[`global::${doc}`]);
+                return (
+                  <label
+                    key={doc}
+                    className="flex items-start gap-3 p-3 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] hover:bg-[#E8F5F2]/50 dark:hover:bg-[#132F35] cursor-pointer text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleDocCheck('global', doc)}
+                      className="mt-0.5 rounded border-[#E2E8F0] accent-[#168C83]"
+                    />
+                    <span className={checked ? 'line-through text-[#94A3B8]' : 'text-[#243449] dark:text-[#F1F5F9]'}>
+                      {doc}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

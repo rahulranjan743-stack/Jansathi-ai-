@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <rect width="40" height="40" rx="10" fill="#15345B"/>
+  <!-- Bridge connecting citizens & opportunities -->
+  <path d="M8 26C11.5 17 28.5 17 32 26" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M6 27.5H34" stroke="#168C83" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- Citizen nodes & central opportunity keystone -->
+  <circle cx="11" cy="14.5" r="2.6" fill="#F29D38"/>
+  <circle cx="29" cy="14.5" r="2.6" fill="#2CB6A7"/>
+  <circle cx="20" cy="11.5" r="3" fill="#F29D38"/>
+  <path d="M13.5 16.5L17.6 13.4M26.5 16.5L22.4 13.4" stroke="#E7EEF7" stroke-width="1.6" stroke-linecap="round"/>
+</svg>
