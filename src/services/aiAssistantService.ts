@@ -1,4 +1,4 @@
-import type { ChatRecommendedOpportunity, Language } from '../types';
+import type { ChatRecommendedOpportunity, ChatWebCitation, Language } from '../types';
 
 export const MAX_CHAT_INPUT_LENGTH = 1000;
 export const MAX_CLIENT_HISTORY_TURNS = 10;
@@ -18,6 +18,9 @@ export interface AIResponsePayload {
   response: string;
   detectedLanguage: Language;
   recommendedOpportunities: ChatRecommendedOpportunity[];
+  webCitations: ChatWebCitation[];
+  webSearchQueries: string[];
+  groundingUsed: boolean;
   followUpQuestions: string[];
   privacyRedacted: boolean;
 }
@@ -49,6 +52,66 @@ function sanitizeDetailPath(rawPath: unknown, id: string, category: string): str
     return rawPath;
   }
   return category === 'job' ? `/jobs/${id}` : `/schemes/${id}`;
+}
+
+function isOfficialGovHostname(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/\.+$/, '');
+  return (
+    clean === 'gov.in' ||
+    clean.endsWith('.gov.in') ||
+    clean === 'nic.in' ||
+    clean.endsWith('.nic.in')
+  );
+}
+
+export function sanitizeWebCitations(raw: unknown): ChatWebCitation[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const citations: ChatWebCitation[] = [];
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    if (typeof item.uri !== 'string') continue;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(item.uri.trim());
+    } catch {
+      continue;
+    }
+
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) continue;
+    const uriHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+    if (!uriHost || !uriHost.includes('.') || uriHost === 'localhost') continue;
+
+    const safeUri = parsed.toString();
+    if (seen.has(safeUri)) continue;
+    seen.add(safeUri);
+
+    const rawDomain = typeof item.domain === 'string' ? item.domain.trim().toLowerCase().replace(/\.+$/, '') : '';
+    const isRedirect = uriHost === 'vertexaisearch.cloud.google.com';
+    const resolvedDomain =
+      isRedirect && rawDomain && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(rawDomain)
+        ? rawDomain
+        : uriHost;
+
+    const isOfficialSource =
+      Boolean(item.isOfficialSource) && isOfficialGovHostname(resolvedDomain);
+
+    const rawTitle = typeof item.title === 'string' ? item.title.replace(/\s+/g, ' ').trim() : '';
+
+    citations.push({
+      title: (rawTitle || resolvedDomain).slice(0, 140),
+      uri: safeUri,
+      domain: resolvedDomain,
+      isOfficialSource,
+    });
+
+    if (citations.length >= 6) break;
+  }
+
+  return citations;
 }
 
 export async function generateAssistantResponse(
@@ -134,6 +197,11 @@ export async function generateAssistantResponse(
         }))
     : [];
 
+  const webCitations = sanitizeWebCitations(payload.webCitations);
+  const webSearchQueries = Array.isArray(payload.webSearchQueries)
+    ? payload.webSearchQueries.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 4)
+    : [];
+
   const followUpQuestions = Array.isArray(payload.followUpQuestions)
     ? payload.followUpQuestions.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 3)
     : [];
@@ -142,6 +210,9 @@ export async function generateAssistantResponse(
     response: payload.response.trim(),
     detectedLanguage,
     recommendedOpportunities,
+    webCitations,
+    webSearchQueries,
+    groundingUsed: Boolean(payload.groundingUsed && (webCitations.length > 0 || webSearchQueries.length > 0)),
     followUpQuestions,
     privacyRedacted: Boolean(payload.privacyRedacted),
   };

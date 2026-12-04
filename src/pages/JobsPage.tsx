@@ -23,6 +23,7 @@ import {
   mapOpportunityToJob,
   mapOpportunityToPortal,
 } from '../services/opportunitiesService';
+import { subscribeToOpportunitiesRealtime } from '../services/supabaseRealtime';
 import type { EmploymentPortal, GovJob } from '../types';
 
 export const JobsPage: React.FC = () => {
@@ -60,8 +61,10 @@ export const JobsPage: React.FC = () => {
   }, [query]);
 
   const loadJobsAndPortals = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
+    async (signal?: AbortSignal, options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setError(null);
       try {
         const stateScope =
@@ -93,13 +96,17 @@ export const JobsPage: React.FC = () => {
         setVacancies(nextVacancies);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to fetch verified government employment resources right now.';
-        setError(message);
+        if (!options?.silent) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'Unable to fetch verified government employment resources right now.';
+          setError(message);
+        }
       } finally {
-        setLoading(false);
+        if (!options?.silent) {
+          setLoading(false);
+        }
       }
     },
     [debouncedQuery, level],
@@ -108,7 +115,13 @@ export const JobsPage: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     void loadJobsAndPortals(controller.signal);
-    return () => controller.abort();
+    const unsubscribeRealtime = subscribeToOpportunitiesRealtime(() => {
+      void loadJobsAndPortals(undefined, { silent: true });
+    });
+    return () => {
+      controller.abort();
+      unsubscribeRealtime();
+    };
   }, [loadJobsAndPortals, reloadNonce]);
 
   const filteredPortals = useMemo(() => {

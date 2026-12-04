@@ -3,29 +3,22 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
-import type {
-  Scheme,
-  SchemeFeedHeadline,
-  SchemeFeedState,
-  SchemeSyncGroundingSource,
-} from './src/types/index.ts';
-import {
-  deduplicateSchemes,
-  isOfficialGovUrl,
-  normalizeSchemeForFirestore,
-  parseGovRssItems,
-  rssHeadlineToScheme,
-} from './src/utils/schemeSync.ts';
 import {
   createSupabaseServerClient,
   extractBearerToken,
+  getPublicSupabaseConfig,
   isSupabaseConfigured,
   requireSupabaseUser,
   supabaseHealthCheckHandler,
 } from './src/server/supabaseClient.ts';
 import type { AuthenticatedSupabaseRequest } from './src/server/supabaseClient.ts';
-import { handleGeminiChat } from './src/server/geminiChatService.ts';
+import { handleGeminiChat, isSearchGroundingEnabled } from './src/server/geminiChatService.ts';
+import { authorizeDiscoverySyncRequest } from './src/server/discovery/syncAuth.ts';
+import {
+  getSchemeFeedState,
+  parseSyncIntervalMs,
+  runFreeGovDiscoverySync,
+} from './src/server/discovery/syncEngine.ts';
 import {
   classifySupabaseError,
   formatOpportunityRecord,
@@ -45,319 +38,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const AUTO_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const GEMINI_MODEL = 'gemini-4-hydrogen';
-
-const OFFICIAL_RSS_FEEDS = [
-  {
-    name: 'Press Information Bureau (PIB India)',
-    url: 'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Reg=3',
-  },
-];
-
-let feedState: SchemeFeedState = {
-  status: 'idle',
-  lastCheckedAt: null,
-  nextAutoCheckAt: new Date(Date.now() + 4000).toISOString(),
-  lastTrigger: null,
-  sourcesChecked: ['Press Information Bureau (pib.gov.in)', 'MyScheme Portal (myscheme.gov.in)', 'India.gov.in'],
-  rssHeadlines: [],
-  groundingSources: [],
-  discoveredSchemes: [],
-  error: null,
-};
-
-let inFlightSync: Promise<SchemeFeedState> | null = null;
-
-function createGenAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-async function fetchOfficialRssHeadlines(): Promise<{
-  headlines: SchemeFeedHeadline[];
-  sourcesReached: string[];
-}> {
-  const headlines: SchemeFeedHeadline[] = [];
-  const sourcesReached: string[] = [];
-
-  await Promise.all(
-    OFFICIAL_RSS_FEEDS.map(async (feed) => {
-      try {
-        const res = await fetch(feed.url, {
-          headers: {
-            'User-Agent': 'JanSathiAI-SchemeSync/1.0',
-            Accept: 'application/rss+xml, application/xml, text/xml',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok) return;
-        const xml = await res.text();
-        const items = parseGovRssItems(xml, feed.name);
-        headlines.push(...items);
-        sourcesReached.push(feed.name);
-      } catch {
-        // Upstream RSS may be rate-limited or unreachable from container; handled gracefully alongside search grounding
-      }
-    }),
-  );
-
-  return { headlines: headlines.slice(0, 12), sourcesReached };
-}
-
-function extractJsonArrayFromText(rawText: string): unknown[] {
-  const cleaned = rawText
-    .replace(/```json\s*/gi, '')
-    .replace(/```\s*/g, '')
-    .trim();
-
-  try {
-    const parsed = JSON.parse(cleaned);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { schemes?: unknown[] }).schemes)) {
-      return (parsed as { schemes: unknown[] }).schemes;
-    }
-  } catch {
-    // Fallback to locating the outermost JSON array
-  }
-
-  const start = cleaned.indexOf('[');
-  const end = cleaned.lastIndexOf(']');
-  if (start !== -1 && end > start) {
-    const slice = cleaned.slice(start, end + 1);
-    const parsed = JSON.parse(slice);
-    if (Array.isArray(parsed)) return parsed;
-  }
-
-  throw new Error('Model response did not contain a valid JSON array of government schemes.');
-}
-
-async function discoverSchemesViaGrounding(params: {
-  rssHeadlines: SchemeFeedHeadline[];
-  existingTitles: string[];
-  stateFocus?: string;
-}): Promise<{
-  schemes: Scheme[];
-  groundingSources: SchemeSyncGroundingSource[];
-}> {
-  const ai = createGenAIClient();
-  const headlineBlock =
-    params.rssHeadlines.length > 0
-      ? `Recent official PIB headlines detected:\n${params.rssHeadlines
-          .slice(0, 6)
-          .map((h) => `- ${h.title} (${h.link})`)
-          .join('\n')}`
-      : 'No recent RSS headlines cached; search official .gov.in portals directly.';
-
-  const existingList = params.existingTitles.slice(0, 35).join('; ');
-  const focusClause = params.stateFocus?.trim()
-    ? `Include schemes relevant to ${params.stateFocus.trim()} alongside national Central schemes.`
-    : 'Cover newly announced or active Central and major State government schemes.';
-
-  const prompt = `You are a civic data extraction assistant for India. Use Google Search grounding on official Indian government portals (myscheme.gov.in, pib.gov.in, india.gov.in, scholarships.gov.in, and central/state .gov.in ministry portals) to find up to 5 real, currently active or recently launched Indian government welfare schemes, scholarships, or citizen assistance programs that are NOT already in this list: [${existingList}].
-
-${focusClause}
-
-${headlineBlock}
-
-Return ONLY a valid JSON array (no markdown prose outside JSON) where each item has these fields:
-{
-  "title": "Official Scheme Name",
-  "shortTitle": "Short Name",
-  "category": "One of: Healthcare | Education | Agriculture | Housing | Women and Child Development | Employment | Business | Pension | Financial Assistance | Skill Development",
-  "department": "Official Ministry or Department Name",
-  "level": "Central or State",
-  "state": "All India or Specific Indian State Name",
-  "description": "Concise 2-3 sentence factual summary of the scheme",
-  "benefits": ["Key benefit 1", "Key benefit 2"],
-  "eligibilitySummary": "Concise summary of who can apply",
-  "eligibilityRules": {
-    "minAge": 18,
-    "maxAge": 65,
-    "maxIncome": 300000,
-    "allowedGenders": ["All"],
-    "educationLevels": ["All"],
-    "occupations": ["All"],
-    "states": ["All India"]
-  },
-  "requiredDocuments": ["Document 1", "Document 2"],
-  "applicationSteps": ["Step 1", "Step 2"],
-  "deadline": "Ongoing or YYYY-MM-DD",
-  "applicationStatus": "Open or Closing Soon or Upcoming",
-  "officialWebsite": "https://...gov.in"
-}
-
-Only include verified real schemes with official .gov.in or .nic.in URLs.`;
-
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: prompt,
-    config: {
-      tools: [{ googleSearch: {} }],
-    },
-  });
-
-  const rawText = response.text || '';
-  const rawItems = extractJsonArrayFromText(rawText);
-
-  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-  const groundingSources: SchemeSyncGroundingSource[] = [];
-  const seenUris = new Set<string>();
-  for (const chunk of chunks) {
-    const uri = chunk?.web?.uri;
-    const title = chunk?.web?.title || uri;
-    if (uri && !seenUris.has(uri)) {
-      seenUris.add(uri);
-      groundingSources.push({ title: String(title).slice(0, 140), uri: String(uri).slice(0, 400) });
-    }
-  }
-
-  const nowDate = new Date().toISOString().slice(0, 10);
-  const normalized: Scheme[] = rawItems
-    .filter((item): item is Partial<Scheme> => Boolean(item && typeof item === 'object'))
-    .map((item) =>
-      normalizeSchemeForFirestore(item, {
-        isPublished: true,
-        sourceFeed: 'PIB & MyScheme Official Grounded Sync',
-        discoveredAt: nowDate,
-      }),
-    )
-    .filter((scheme) => isOfficialGovUrl(scheme.officialWebsite));
-
-  return {
-    schemes: normalized,
-    groundingSources: groundingSources.slice(0, 10),
-  };
-}
-
-function formatSyncError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err || 'Sync failed.');
-  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED') || raw.toLowerCase().includes('quota')) {
-    return 'Gemini search quota is temporarily rate-limited; synced live official PIB RSS headlines instead.';
-  }
-  if (raw.includes('GEMINI_API_KEY')) {
-    return 'Server GEMINI_API_KEY is not configured; synced official government RSS feed only.';
-  }
-  return raw.slice(0, 220);
-}
-
-async function runSchemeSync(options: {
-  trigger: 'startup' | 'scheduled' | 'manual';
-  existingTitles?: string[];
-  existingIds?: string[];
-  stateFocus?: string;
-}): Promise<SchemeFeedState> {
-  if (inFlightSync) {
-    return inFlightSync;
-  }
-
-  inFlightSync = (async () => {
-    const prevDiscovered = feedState.discoveredSchemes;
-    feedState = {
-      ...feedState,
-      status: 'syncing',
-      error: null,
-    };
-
-    let headlines: SchemeFeedHeadline[] = [];
-    let sourcesReached: string[] = [];
-
-    try {
-      const rssResult = await fetchOfficialRssHeadlines();
-      headlines = rssResult.headlines;
-      sourcesReached = rssResult.sourcesReached;
-
-      let aiSchemes: Scheme[] = [];
-      let groundingSources: SchemeSyncGroundingSource[] = feedState.groundingSources;
-      let syncWarning: string | null = null;
-
-      // On startup, use zero-cost live official RSS feeds; run Gemini Google Search grounding on manual/scheduled sync
-      if (options.trigger !== 'startup') {
-        try {
-          const grounded = await discoverSchemesViaGrounding({
-            rssHeadlines: headlines,
-            existingTitles: options.existingTitles || [],
-            stateFocus: options.stateFocus,
-          });
-          aiSchemes = grounded.schemes;
-          groundingSources = grounded.groundingSources;
-        } catch (aiErr) {
-          syncWarning = formatSyncError(aiErr);
-        }
-      }
-
-      const rssSchemes = headlines.slice(0, 4).map((h) => rssHeadlineToScheme(h));
-
-      const existingStubs: Scheme[] = [
-        ...(options.existingIds || []).map((id) => normalizeSchemeForFirestore({ id, title: id })),
-        ...(options.existingTitles || []).map((title) => normalizeSchemeForFirestore({ title })),
-      ];
-
-      const mergedCandidates = deduplicateSchemes([...aiSchemes, ...rssSchemes, ...prevDiscovered], existingStubs);
-      const nowIso = new Date().toISOString();
-
-      if (options.trigger === 'manual' && syncWarning && aiSchemes.length === 0 && rssSchemes.length === 0) {
-        feedState = {
-          status: 'error',
-          lastCheckedAt: nowIso,
-          nextAutoCheckAt: new Date(Date.now() + AUTO_SYNC_INTERVAL_MS).toISOString(),
-          lastTrigger: options.trigger,
-          sourcesChecked: Array.from(new Set([...sourcesReached, 'Press Information Bureau (pib.gov.in)'])),
-          rssHeadlines: headlines,
-          groundingSources,
-          discoveredSchemes: mergedCandidates.slice(0, 20),
-          error: syncWarning,
-        };
-        return feedState;
-      }
-
-      feedState = {
-        status: 'ready',
-        lastCheckedAt: nowIso,
-        nextAutoCheckAt: new Date(Date.now() + AUTO_SYNC_INTERVAL_MS).toISOString(),
-        lastTrigger: options.trigger,
-        sourcesChecked: Array.from(
-          new Set([
-            ...sourcesReached,
-            'MyScheme Portal (myscheme.gov.in)',
-            'Press Information Bureau (pib.gov.in)',
-            'India.gov.in',
-          ]),
-        ),
-        rssHeadlines: headlines,
-        groundingSources,
-        discoveredSchemes: mergedCandidates.slice(0, 20),
-        error: syncWarning,
-      };
-      return feedState;
-    } catch (err) {
-      feedState = {
-        ...feedState,
-        status: 'error',
-        lastCheckedAt: new Date().toISOString(),
-        nextAutoCheckAt: new Date(Date.now() + AUTO_SYNC_INTERVAL_MS).toISOString(),
-        lastTrigger: options.trigger,
-        rssHeadlines: headlines.length > 0 ? headlines : feedState.rssHeadlines,
-        error: formatSyncError(err),
-      };
-      return feedState;
-    } finally {
-      inFlightSync = null;
-    }
-  })();
-
-  return inFlightSync;
-}
 
 export function createApiApp() {
   const app = express();
@@ -384,7 +64,7 @@ export function createApiApp() {
       res.setHeader('Access-Control-Allow-Origin', requestOrigin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Sync-Secret');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -394,13 +74,25 @@ export function createApiApp() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const currentFeed = getSchemeFeedState();
     res.json({
       ok: true,
       service: 'jansathi-ai',
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      searchGroundingEnabled: isSearchGroundingEnabled(),
       supabaseConfigured: isSupabaseConfigured(),
-      lastSyncStatus: feedState.status,
-      lastCheckedAt: feedState.lastCheckedAt,
+      syncIntervalHours: Math.round(parseSyncIntervalMs() / (60 * 60 * 1000)),
+      lastSyncStatus: currentFeed.status,
+      lastCheckedAt: currentFeed.lastCheckedAt,
+    });
+  });
+
+  app.get('/api/config/public', (_req, res) => {
+    const publicSupabase = getPublicSupabaseConfig();
+    res.json({
+      ok: true,
+      supabaseUrl: publicSupabase.supabaseUrl,
+      supabasePublishableKey: publicSupabase.supabasePublishableKey,
     });
   });
 
@@ -427,6 +119,9 @@ export function createApiApp() {
       response: result.response,
       detectedLanguage: result.detectedLanguage,
       recommendedOpportunities: result.recommendedOpportunities,
+      webCitations: result.webCitations,
+      webSearchQueries: result.webSearchQueries,
+      groundingUsed: result.groundingUsed,
       followUpQuestions: result.followUpQuestions,
       privacyRedacted: result.privacyRedacted,
     });
@@ -961,14 +656,23 @@ export function createApiApp() {
   });
 
   app.get('/api/schemes/feed', (_req, res) => {
-    res.json(feedState);
+    res.json(getSchemeFeedState());
   });
 
   app.post('/api/schemes/sync', async (req, res) => {
+    const auth = await authorizeDiscoverySyncRequest(req);
+    if (!auth.authorized) {
+      res.status(401).json({
+        ok: false,
+        error: auth.error || 'Unauthorized discovery sync trigger.',
+      });
+      return;
+    }
+
     const body = (req.body || {}) as {
       existingTitles?: unknown;
       existingIds?: unknown;
-      stateFocus?: unknown;
+      trigger?: unknown;
     };
 
     const existingTitles = Array.isArray(body.existingTitles)
@@ -977,13 +681,14 @@ export function createApiApp() {
     const existingIds = Array.isArray(body.existingIds)
       ? body.existingIds.map((id) => String(id)).slice(0, 100)
       : [];
-    const stateFocus = typeof body.stateFocus === 'string' ? body.stateFocus.slice(0, 80) : undefined;
+    const triggerMode = body.trigger === 'scheduled' && auth.reason === 'cron_secret' ? 'scheduled' : 'manual';
 
-    const result = await runSchemeSync({
-      trigger: 'manual',
+    const result = await runFreeGovDiscoverySync({
+      trigger: triggerMode,
       existingTitles,
       existingIds,
-      stateFocus,
+      callerSupabaseToken: auth.callerSupabaseToken,
+      force: triggerMode === 'manual',
     });
 
     if (result.status === 'error') {
@@ -998,6 +703,27 @@ export function createApiApp() {
       ok: true,
       ...result,
     });
+  });
+
+  app.get('/JanSathi_AI_Community_Project_Report.docx', (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'JanSathi_AI_Community_Project_Report.docx'),
+      path.resolve(__dirname, 'public', 'JanSathi_AI_Community_Project_Report.docx'),
+    ];
+    const docxPath = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!docxPath) {
+      res.status(404).send('Report document not found.');
+      return;
+    }
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="JanSathi_AI_Community_Project_Report.docx"',
+    );
+    res.sendFile(docxPath);
   });
 
   return app;
@@ -1028,16 +754,17 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    const intervalMs = parseSyncIntervalMs();
     console.log(`JanSathi AI server listening on http://0.0.0.0:${PORT}`);
 
-    // Schedule initial non-blocking sync 4s after startup, then every 6 hours
+    // Schedule initial free non-blocking RSS sync 4s after startup, then every 6-12 hours
     setTimeout(() => {
-      void runSchemeSync({ trigger: 'startup' });
+      void runFreeGovDiscoverySync({ trigger: 'startup' });
     }, 4000);
 
     setInterval(() => {
-      void runSchemeSync({ trigger: 'scheduled' });
-    }, AUTO_SYNC_INTERVAL_MS);
+      void runFreeGovDiscoverySync({ trigger: 'scheduled' });
+    }, intervalMs);
   });
 }
 

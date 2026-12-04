@@ -10,7 +10,6 @@ import {
   Calendar,
   RefreshCw,
   Database,
-  ExternalLink,
   Rss,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -256,7 +255,7 @@ export const AdminPage: React.FC = () => {
                   Automatic Government Portal Sync
                 </h2>
                 <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
-                  Automatically polls Press Information Bureau (PIB) RSS releases and official .gov.in portals (MyScheme, India.gov.in) to detect newly uploaded government schemes and push updates to Firestore.
+                  Automatically polls verified free official government feeds (PIB RSS, NewsOnAir, and authorized portal connectors) on a 6–12 hour cadence, checks duplicates/expiries against Supabase, and queues new findings as pending verification.
                 </p>
               </div>
 
@@ -286,7 +285,7 @@ export const AdminPage: React.FC = () => {
                   disabled={isSyncingFeed}
                   onClick={async () => {
                     setSyncNotice(null);
-                    const res = await syncGovtSchemesNow({ publishToFirestore: isVerifiedFirebaseAdmin });
+                    const res = await syncGovtSchemesNow({ publishToFirestore: false });
                     if (!res.ok) {
                       setSyncNotice({
                         type: 'error',
@@ -297,15 +296,10 @@ export const AdminPage: React.FC = () => {
                         type: 'info',
                         message: 'Catalog is already up to date with the latest official government portal releases.',
                       });
-                    } else if (res.publishedToFirestore > 0) {
-                      setSyncNotice({
-                        type: 'success',
-                        message: `Synced ${res.discoveredCount} new government scheme(s) and published ${res.publishedToFirestore} to Firestore for all citizens.`,
-                      });
                     } else {
                       setSyncNotice({
                         type: 'success',
-                        message: `Discovered ${res.discoveredCount} new official scheme(s) in current session. Sign in as verified Firebase Admin to publish permanently to Firestore.`,
+                        message: `Discovered ${res.discoveredCount} new official announcement(s) queued as pending verification.`,
                       });
                     }
                   }}
@@ -372,12 +366,12 @@ export const AdminPage: React.FC = () => {
               </div>
             )}
 
-            {(serverFeed.rssHeadlines.length > 0 || serverFeed.groundingSources.length > 0) && (
+            {(serverFeed.rssHeadlines.length > 0 || serverFeed.discoveryReport) && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                 {serverFeed.rssHeadlines.length > 0 && (
                   <div className="p-3.5 rounded-[10px] bg-[#F5F7FA] dark:bg-[#101B2B] border border-[#E2E8F0] dark:border-[#26384F]">
                     <p className="flex items-center gap-1.5 text-xs font-bold text-[#15345B] dark:text-[#F1F5F9] mb-2">
-                      <Rss className="w-3.5 h-3.5 text-[#F29D38]" /> Official PIB Scheme Headlines
+                      <Rss className="w-3.5 h-3.5 text-[#F29D38]" /> Official Government Feed Headlines
                     </p>
                     <ul className="space-y-1.5 text-[11px]">
                       {serverFeed.rssHeadlines.slice(0, 4).map((h) => (
@@ -396,25 +390,42 @@ export const AdminPage: React.FC = () => {
                   </div>
                 )}
 
-                {serverFeed.groundingSources.length > 0 && (
-                  <div className="p-3.5 rounded-[10px] bg-[#F5F7FA] dark:bg-[#101B2B] border border-[#E2E8F0] dark:border-[#26384F]">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-[#15345B] dark:text-[#F1F5F9] mb-2">
-                      <ExternalLink className="w-3.5 h-3.5 text-[#168C83]" /> Verified Grounding Portals
+                {serverFeed.discoveryReport && (
+                  <div className="p-3.5 rounded-[10px] bg-[#F5F7FA] dark:bg-[#101B2B] border border-[#E2E8F0] dark:border-[#26384F] space-y-2">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#168C83]" /> Discovery &amp; Verification Pipeline Summary
                     </p>
-                    <ul className="space-y-1.5 text-[11px]">
-                      {serverFeed.groundingSources.slice(0, 4).map((src) => (
-                        <li key={src.uri} className="truncate">
-                          <a
-                            href={src.uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#356AC3] dark:text-[#60A5FA] hover:underline"
-                          >
-                            {src.title}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Discovered: </span>
+                        <strong className="text-[#15345B] dark:text-[#F1F5F9]">{serverFeed.discoveryReport.opportunitiesDiscovered}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Inserted: </span>
+                        <strong className="text-[#15345B] dark:text-[#F1F5F9]">{serverFeed.discoveryReport.insertedCount}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Pending: </span>
+                        <strong className="text-[#B45309] dark:text-[#FBBF24]">{serverFeed.discoveryReport.pendingVerificationCount}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Duplicates: </span>
+                        <strong className="text-[#15345B] dark:text-[#F1F5F9]">{serverFeed.discoveryReport.duplicatesSkippedCount}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Expired: </span>
+                        <strong className="text-[#15345B] dark:text-[#F1F5F9]">{serverFeed.discoveryReport.expiredDetectedCount}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#66758A] dark:text-[#94A3B8]">Rejected: </span>
+                        <strong className="text-[#15345B] dark:text-[#F1F5F9]">{serverFeed.discoveryReport.rejectedCount}</strong>
+                      </div>
+                    </div>
+                    {serverFeed.discoveryReport.writeBlockedReason && (
+                      <p className="text-[11px] text-[#66758A] dark:text-[#AAB8C8]">
+                        {serverFeed.discoveryReport.writeBlockedReason}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

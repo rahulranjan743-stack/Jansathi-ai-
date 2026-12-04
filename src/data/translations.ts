@@ -61,6 +61,9 @@ export interface TranslationBundle {
     retry: string;
     errorTitle: string;
     recommendedLabel: string;
+    webCitationsLabel: string;
+    officialSourceBadge: string;
+    webSourceBadge: string;
     followUpLabel: string;
     voiceListening: string;
     voiceUnsupported: string;
@@ -133,7 +136,10 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       thinking: 'Checking verified opportunities with JanSathi AI...',
       retry: 'Retry',
       errorTitle: 'Assistant response unavailable',
-      recommendedLabel: 'Verified Opportunities',
+      recommendedLabel: 'Verified Catalog Matches',
+      webCitationsLabel: 'Live Web Citations',
+      officialSourceBadge: 'Official .gov.in / .nic.in',
+      webSourceBadge: 'Web Source',
       followUpLabel: 'Suggested follow-ups',
       voiceListening: 'Listening... speak your question',
       voiceUnsupported: 'Voice input is not supported in this browser. Please type your question below.',
@@ -210,7 +216,10 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       thinking: 'जनसाथी AI सत्यापित अवसरों की जांच कर रहा है...',
       retry: 'पुनः प्रयास करें',
       errorTitle: 'सहायक उत्तर उपलब्ध नहीं है',
-      recommendedLabel: 'सत्यापित अवसर',
+      recommendedLabel: 'सत्यापित कैटलॉग मिलान',
+      webCitationsLabel: 'लाइव वेब संदर्भ',
+      officialSourceBadge: 'आधिकारिक .gov.in / .nic.in',
+      webSourceBadge: 'वेब स्रोत',
       followUpLabel: 'अगले संभावित प्रश्न',
       voiceListening: 'सुन रहा हूँ... अपना प्रश्न बोलें',
       voiceUnsupported: 'इस ब्राउज़र में वॉयस इनपुट उपलब्ध नहीं है। कृपया नीचे टाइप करें।',
@@ -287,7 +296,10 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       thinking: 'ಜನಸಾಥಿ AI ಪರಿಶೀಲಿಸಿದ ಅವಕಾಶಗಳನ್ನು ಹುಡುಕುತ್ತಿದೆ...',
       retry: 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ',
       errorTitle: 'ಸಹಾಯಕ ಉತ್ತರ ಲಭ್ಯವಿಲ್ಲ',
-      recommendedLabel: 'ಪರಿಶೀಲಿಸಿದ ಅವಕಾಶಗಳು',
+      recommendedLabel: 'ಪರಿಶೀಲಿಸಿದ ಕ್ಯಾಟಲಾಗ್ ಹೊಂದಾಣಿಕೆಗಳು',
+      webCitationsLabel: 'ನೇರ ವೆಬ್ ಉಲ್ಲೇಖಗಳು',
+      officialSourceBadge: 'ಅಧಿಕೃತ .gov.in / .nic.in',
+      webSourceBadge: 'ವೆಬ್ ಮೂಲ',
       followUpLabel: 'ಮುಂದಿನ ಪ್ರಶ್ನೆಗಳು',
       voiceListening: 'ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಹೇಳಿ',
       voiceUnsupported: 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಧ್ವನಿ ಇನ್‌ಪುಟ್ ಬೆಂಬಲಿತವಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ.',

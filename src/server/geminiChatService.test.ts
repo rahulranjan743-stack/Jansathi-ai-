@@ -3,15 +3,22 @@ import assert from 'node:assert/strict';
 import {
   CHAT_FALLBACK_GEMINI_MODEL,
   CHAT_GEMINI_MODEL,
+  classifyCitationDomain,
+  extractWebCitationsFromGroundingMetadata,
   generateWithModelResilience,
   handleGeminiChat,
   isDeadlinePassed,
+  isOfficialIndianGovHost,
+  isSearchGroundingEnabled,
   isTransientGeminiError,
   partitionVerifiedOpportunities,
   redactSensitiveInfo,
+  sanitizeHttpsCitationUrl,
+  shouldTriggerSearchGrounding,
   validateChatRequestBody,
   validateRecommendedOpportunityIds,
 } from './geminiChatService.ts';
+import { sanitizeWebCitations } from '../services/aiAssistantService.ts';
 import type { FormattedOpportunity } from '../utils/supabaseOpportunities.ts';
 
 function makeOpp(overrides: Partial<FormattedOpportunity> = {}): FormattedOpportunity {
@@ -316,4 +323,375 @@ test('generateWithModelResilience retries transient 503/429 and fails over to ge
     (err: { status?: number }) => err.status === 403,
   );
   assert.deepEqual(authModelsCalled, [CHAT_GEMINI_MODEL]);
+});
+
+test('isSearchGroundingEnabled defaults to false and only enables on explicit true', () => {
+  assert.equal(isSearchGroundingEnabled(undefined), false);
+  assert.equal(isSearchGroundingEnabled(''), false);
+  assert.equal(isSearchGroundingEnabled('false'), false);
+  assert.equal(isSearchGroundingEnabled('1'), false);
+  assert.equal(isSearchGroundingEnabled('true'), true);
+  assert.equal(isSearchGroundingEnabled(' TRUE '), true);
+});
+
+test('sanitizeHttpsCitationUrl and isOfficialIndianGovHost enforce strict HTTPS and official domain rules', () => {
+  // Valid HTTPS URLs
+  assert.equal(
+    sanitizeHttpsCitationUrl('https://myscheme.gov.in/schemes/pmjay'),
+    'https://myscheme.gov.in/schemes/pmjay',
+  );
+  assert.equal(
+    sanitizeHttpsCitationUrl('https://servicedesk.nic.in/portal'),
+    'https://servicedesk.nic.in/portal',
+  );
+
+  // Reject insecure, malformed, credentialed, or local URLs
+  assert.equal(sanitizeHttpsCitationUrl('http://myscheme.gov.in/schemes'), null);
+  assert.equal(sanitizeHttpsCitationUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeHttpsCitationUrl('data:text/html,hi'), null);
+  assert.equal(sanitizeHttpsCitationUrl('https://user:pass@myscheme.gov.in/'), null);
+  assert.equal(sanitizeHttpsCitationUrl('https://localhost:3000/test'), null);
+  assert.equal(sanitizeHttpsCitationUrl('not-a-url'), null);
+
+  // Strict .gov.in and .nic.in domain verification (reject lookalikes/spoofs)
+  assert.equal(isOfficialIndianGovHost('myscheme.gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('scholarships.gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('ncs.gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('pib.gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('nic.in'), true);
+  assert.equal(isOfficialIndianGovHost('karnataka.gov.in'), true);
+  assert.equal(isOfficialIndianGovHost('egazette.nic.in'), true);
+
+  assert.equal(isOfficialIndianGovHost('fakegov.in'), false);
+  assert.equal(isOfficialIndianGovHost('gov.in.evil.com'), false);
+  assert.equal(isOfficialIndianGovHost('myscheme.gov.in.phishing.org'), false);
+  assert.equal(isOfficialIndianGovHost('sarkariresult.com'), false);
+  assert.equal(isOfficialIndianGovHost('example.org.in'), false);
+
+  // Direct external URL cannot spoof official status via domainHint
+  assert.deepEqual(
+    classifyCitationDomain('https://unofficial-news.com/pm-kisan', 'pib.gov.in'),
+    { domain: 'unofficial-news.com', isOfficialSource: false },
+  );
+
+  // Grounding redirect URL respects valid DNS domainHint only, never free-form text
+  assert.deepEqual(
+    classifyCitationDomain(
+      'https://vertexaisearch.cloud.google.com/grounding-api-redirect/token123',
+      'scholarships.gov.in',
+    ),
+    { domain: 'scholarships.gov.in', isOfficialSource: true },
+  );
+  assert.deepEqual(
+    classifyCitationDomain(
+      'https://vertexaisearch.cloud.google.com/grounding-api-redirect/token456',
+      'unofficial-blog.in',
+    ),
+    { domain: 'unofficial-blog.in', isOfficialSource: false },
+  );
+});
+
+test('extractWebCitationsFromGroundingMetadata prioritizes official portals, strips non-HTTPS, deduplicates, and redacts PII', () => {
+  const extracted = extractWebCitationsFromGroundingMetadata({
+    webSearchQueries: ['Ayushman Bharat eligibility site:myscheme.gov.in', 'contact 9876543210'],
+    groundingChunks: [
+      {
+        web: {
+          uri: 'http://insecure.gov.in/scheme',
+          title: 'Insecure HTTP link (must drop)',
+        },
+      },
+      {
+        web: {
+          uri: 'https://sarkari-guide.com/ayushman-bharat',
+          title: 'Unofficial Guide for PM-JAY',
+        },
+      },
+      {
+        web: {
+          uri: 'https://pib.gov.in/PressReleasePage.aspx?PRID=12345',
+          title: 'PIB Press Release on Healthcare',
+        },
+      },
+      {
+        web: {
+          uri: 'https://myscheme.gov.in/schemes/ab-pmjay',
+          title: 'Ayushman Bharat PM-JAY | myScheme Helpline 9876543210',
+        },
+      },
+      {
+        web: {
+          uri: 'https://myscheme.gov.in/schemes/ab-pmjay',
+          title: 'Duplicate URI must be skipped',
+        },
+      },
+      {
+        web: {
+          uri: 'https://fakegov.in/scheme',
+          title: 'Lookalike fakegov domain',
+        },
+      },
+    ],
+  });
+
+  assert.equal(extracted.citations.length, 4);
+  // Official portals sorted first (myscheme.gov.in -> pib.gov.in -> external)
+  assert.equal(extracted.citations[0].domain, 'myscheme.gov.in');
+  assert.equal(extracted.citations[0].isOfficialSource, true);
+  assert.ok(!extracted.citations[0].title.includes('9876543210'));
+
+  assert.equal(extracted.citations[1].domain, 'pib.gov.in');
+  assert.equal(extracted.citations[1].isOfficialSource, true);
+
+  assert.equal(extracted.citations[2].domain, 'sarkari-guide.com');
+  assert.equal(extracted.citations[2].isOfficialSource, false);
+
+  assert.equal(extracted.citations[3].domain, 'fakegov.in');
+  assert.equal(extracted.citations[3].isOfficialSource, false);
+
+  assert.equal(extracted.searchQueries.length, 2);
+  assert.ok(!extracted.searchQueries[1].includes('9876543210'));
+
+  // Client-side citation sanitizer rejects http:// and unverified official flags
+  const clientSafe = sanitizeWebCitations([
+    { uri: 'http://evil.com', title: 'Bad', domain: 'evil.com', isOfficialSource: true },
+    { uri: 'https://fakegov.in/x', title: 'Spoofed flag', domain: 'fakegov.in', isOfficialSource: true },
+    extracted.citations[0],
+  ]);
+  assert.equal(clientSafe.length, 2);
+  assert.equal(clientSafe[0].isOfficialSource, false);
+  assert.equal(clientSafe[1].isOfficialSource, true);
+});
+
+test('shouldTriggerSearchGrounding gates Search Grounding by flag, catalog coverage, and freshness', () => {
+  const openCsss = makeOpp({
+    id: 'open-csss',
+    title: 'PM-USP Central Sector Scheme of Scholarship',
+    description: 'Central scholarship for engineering and college students.',
+    eligibility: { topical_category: 'Education' },
+  });
+  const expiredOpp = makeOpp({
+    id: 'expired-opp',
+    title: 'Old State Stipend 2025',
+    application_deadline: '2026-10-01',
+  });
+
+  // Disabled by default -> never triggers
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: false,
+      message: 'Tell me about latest Ayushman Bharat 2026 deadline',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [],
+    }),
+    { trigger: false, reason: 'disabled' },
+  );
+
+  // Greeting -> never triggers
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: true,
+      message: 'Namaste!',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [],
+    }),
+    { trigger: false, reason: 'greeting_or_meta' },
+  );
+
+  // Covered by verified Supabase catalog -> skips Search Grounding
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: true,
+      message: 'Scholarships for engineering college students?',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [],
+    }),
+    { trigger: false, reason: 'covered_by_verified_catalog' },
+  );
+
+  // Freshness / deadline / new announcement -> triggers Search Grounding
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: true,
+      message: 'What is the latest 2026 deadline for PM-USP scholarship?',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [],
+    }),
+    { trigger: true, reason: 'freshness_or_deadline' },
+  );
+
+  // Missing scheme from catalog -> triggers Search Grounding
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: true,
+      message: 'Tell me about Ayushman Bharat PM-JAY health cover',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [],
+    }),
+    { trigger: true, reason: 'missing_from_catalog' },
+  );
+
+  // Query about expired DB record -> triggers Search Grounding for live status
+  assert.deepEqual(
+    shouldTriggerSearchGrounding({
+      enabled: true,
+      message: 'Tell me about Old State Stipend',
+      historyText: '',
+      recommendable: [openCsss],
+      expiredFlagged: [expiredOpp],
+    }),
+    { trigger: true, reason: 'freshness_or_deadline' },
+  );
+});
+
+test('handleGeminiChat two-step flow retrieves Supabase first, keeps recommendedOpportunities restricted, and separates Live Web Citations', async () => {
+  const callOrder: string[] = [];
+  const openOpp = makeOpp({ id: 'open-csss', application_deadline: '2026-11-30' });
+  let capturedSearchPrompt = '';
+  let capturedStructuredPrompt = '';
+
+  const res = await handleGeminiChat(
+    {
+      geminiApiKey: 'server-only-key',
+      body: {
+        message: 'Tell me about Ayushman Bharat PM-JAY latest update and my Aadhaar 1111 2222 3333',
+        language: 'en',
+      },
+    },
+    {
+      now: new Date('2026-11-23T10:00:00Z'),
+      searchGroundingEnabled: true,
+      fetchVerifiedOpportunities: async () => {
+        callOrder.push('supabase');
+        return [openOpp];
+      },
+      generateSearchGrounding: async ({ contents }) => {
+        callOrder.push('searchGrounding');
+        capturedSearchPrompt = contents;
+        return {
+          text: 'Ayushman Bharat PM-JAY provides Rs 5 lakh health cover per family on pmjay.gov.in.',
+          groundingMetadata: {
+            webSearchQueries: ['Ayushman Bharat PM-JAY site:myscheme.gov.in'],
+            groundingChunks: [
+              {
+                web: {
+                  uri: 'https://pmjay.gov.in/',
+                  title: 'National Health Authority - PM-JAY',
+                },
+              },
+              {
+                web: {
+                  uri: 'https://news-portal.example.com/pmjay',
+                  title: 'News coverage of PM-JAY',
+                },
+              },
+            ],
+          },
+        };
+      },
+      generateStructuredReply: async ({ contents }) => {
+        callOrder.push('structuredReply');
+        capturedStructuredPrompt = contents;
+        return {
+          response:
+            'PM-JAY is not in our verified Supabase catalog yet, but live official web sources confirm Rs 5 lakh annual health cover.',
+          detectedLanguage: 'en',
+          // Model tries to recommend an invented/web ID alongside open-csss
+          recommendedOpportunityIds: ['https://pmjay.gov.in/', 'web-pmjay-id', 'open-csss'],
+          followUpQuestions: ['How do I check eligibility on pmjay.gov.in?'],
+        };
+      },
+    },
+  );
+
+  assert.deepEqual(callOrder, ['supabase', 'searchGrounding', 'structuredReply']);
+  assert.ok(!capturedSearchPrompt.includes('1111 2222 3333'));
+  assert.ok(capturedSearchPrompt.includes('myscheme.gov.in'));
+  assert.ok(capturedStructuredPrompt.includes('LIVE_WEB_SEARCH_CONTEXT'));
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  assert.equal(res.groundingUsed, true);
+  // Verified Catalog Matches remain strictly restricted to Supabase allowlist
+  assert.deepEqual(
+    res.recommendedOpportunities.map((o) => o.id),
+    ['open-csss'],
+  );
+  // Live Web Citations are clearly separated with official domain validation
+  assert.equal(res.webCitations.length, 2);
+  assert.equal(res.webCitations[0].domain, 'pmjay.gov.in');
+  assert.equal(res.webCitations[0].isOfficialSource, true);
+  assert.equal(res.webCitations[1].domain, 'news-portal.example.com');
+  assert.equal(res.webCitations[1].isOfficialSource, false);
+});
+
+test('handleGeminiChat gracefully falls back to Supabase-grounded chatbot on Search Grounding 429/503/billing error, and fails when Step 2 also fails', async () => {
+  const openOpp = makeOpp({ id: 'open-csss', application_deadline: '2026-11-30' });
+  const warnings: string[] = [];
+
+  // Scenario A: Step 1 Search Grounding throws 429/billing error, Step 2 succeeds
+  const fallbackSuccess = await handleGeminiChat(
+    {
+      geminiApiKey: 'server-only-key',
+      body: { message: 'Tell me about latest 2026 Ayushman Bharat announcement' },
+    },
+    {
+      now: new Date('2026-11-23T10:00:00Z'),
+      searchGroundingEnabled: true,
+      fetchVerifiedOpportunities: async () => [openOpp],
+      onError: (msg) => warnings.push(msg),
+      generateSearchGrounding: async () => {
+        throw { status: 429, message: '429 RESOURCE_EXHAUSTED: Search Grounding billing quota exceeded' };
+      },
+      generateStructuredReply: async ({ contents }) => {
+        assert.ok(!contents.includes('LIVE_WEB_SEARCH_CONTEXT'));
+        return {
+          response: 'Ayushman Bharat is not currently in JanSathi AI verified catalog. Please check pmjay.gov.in.',
+          detectedLanguage: 'en',
+          recommendedOpportunityIds: [],
+          followUpQuestions: ['Check verified education scholarships instead?'],
+        };
+      },
+    },
+  );
+
+  assert.equal(fallbackSuccess.ok, true);
+  if (!fallbackSuccess.ok) return;
+  assert.equal(fallbackSuccess.groundingUsed, false);
+  assert.deepEqual(fallbackSuccess.webCitations, []);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes('continuing with verified Supabase catalog'));
+
+  // Scenario B: Step 1 Search Grounding throws 503 AND Step 2 normal Gemini also throws 503 -> returns error for Retry UI
+  const bothFail = await handleGeminiChat(
+    {
+      geminiApiKey: 'server-only-key',
+      body: { message: 'Tell me about latest 2026 Ayushman Bharat announcement' },
+    },
+    {
+      now: new Date('2026-11-23T10:00:00Z'),
+      searchGroundingEnabled: true,
+      fetchVerifiedOpportunities: async () => [openOpp],
+      onError: (msg) => warnings.push(msg),
+      generateSearchGrounding: async () => {
+        throw { status: 503, message: '503 Search Grounding UNAVAILABLE' };
+      },
+      generateStructuredReply: async () => {
+        throw { status: 503, message: '503 UNAVAILABLE' };
+      },
+    },
+  );
+
+  assert.equal(bothFail.ok, false);
+  if (!bothFail.ok) {
+    assert.equal(bothFail.status, 503);
+    assert.equal(bothFail.code, 'GEMINI_TEMPORARY_UNAVAILABLE');
+  }
 });

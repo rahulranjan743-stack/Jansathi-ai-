@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, CheckCircle2, ExternalLink, Scale, ArrowRight } from 'lucide-react';
+import { Bookmark, CheckCircle2, Clock, ExternalLink, Scale, ArrowRight } from 'lucide-react';
 import { Scheme } from '../types';
 import { useApp } from '../context/AppContext';
 import { getDaysRemaining } from '../utils/filterUtils';
@@ -28,8 +28,18 @@ export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = fa
             <span aria-hidden="true">·</span>
             <span>{scheme.level === 'Central' ? 'Central Govt' : scheme.state}</span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                scheme.verificationLabel === 'Pending Verification'
+                  ? 'text-[#B45309] dark:text-[#FBBF24]'
+                  : 'text-[#21865B] dark:text-[#34D399]'
+              }`}
+            >
+              {scheme.verificationLabel === 'Pending Verification' ? (
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
               {scheme.verificationLabel}
             </span>
           </div>

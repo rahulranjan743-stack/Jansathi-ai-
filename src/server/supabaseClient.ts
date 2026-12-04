@@ -42,6 +42,17 @@ export function isSupabaseConfigured(): boolean {
   return getValidatedEnvConfig() !== null;
 }
 
+export function getPublicSupabaseConfig(): {
+  supabaseUrl: string | null;
+  supabasePublishableKey: string | null;
+} {
+  const cfg = getValidatedEnvConfig();
+  return {
+    supabaseUrl: cfg?.url ?? null,
+    supabasePublishableKey: cfg?.publishableKey ?? null,
+  };
+}
+
 /**
  * Creates a request-scoped Supabase client using the publishable/anon key only.
  * Never uses a service_role key. When an authenticated user Bearer JWT is passed,

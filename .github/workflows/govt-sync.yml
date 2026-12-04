@@ -1,0 +1,25 @@
+name: Scheduled Official Govt Discovery Sync
+
+on:
+  schedule:
+    # Runs every 6 hours (free GitHub Actions tier) for serverless/scale-to-zero deployments
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger JanSathi AI Govt Discovery Sync
+        env:
+          APP_URL: ${{ secrets.JANSATHI_APP_URL }}
+          SYNC_CRON_SECRET: ${{ secrets.SYNC_CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$SYNC_CRON_SECRET" ]; then
+            echo "Set JANSATHI_APP_URL and SYNC_CRON_SECRET repository secrets first."
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST "${APP_URL%/}/api/schemes/sync" \
+            -H "Authorization: Bearer ${SYNC_CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{"trigger":"scheduled"}'

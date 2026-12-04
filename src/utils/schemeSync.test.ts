@@ -17,10 +17,11 @@ test('toSafeSchemeId produces Firestore-safe IDs within length limits', () => {
   assert.ok(id.length <= SCHEME_LIMITS.idMax);
 });
 
-test('isOfficialGovUrl allows .gov.in and .nic.in and rejects spoof domains', () => {
+test('isOfficialGovUrl allows .gov.in and .nic.in and rejects spoof and .org.in domains', () => {
   assert.equal(isOfficialGovUrl('https://pmkisan.gov.in/'), true);
   assert.equal(isOfficialGovUrl('https://scholarships.gov.in'), true);
   assert.equal(isOfficialGovUrl('https://karnataka.nic.in/scheme'), true);
+  assert.equal(isOfficialGovUrl('https://fake-scheme.org.in'), false);
   assert.equal(isOfficialGovUrl('https://pm-scheme-free-money.com'), false);
   assert.equal(isOfficialGovUrl('javascript:alert(1)'), false);
 });
@@ -89,7 +90,7 @@ test('deduplicateSchemes filters duplicate IDs and normalized titles', () => {
   assert.equal(result[0].id, 'pm-vishwakarma-yojana');
 });
 
-test('parseGovRssItems extracts scheme-relevant headlines and strips HTML/CDATA', () => {
+test('parseGovRssItems extracts scheme-relevant headlines and keeps them Pending Verification', () => {
   const rss = `<?xml version="1.0" encoding="UTF-8" ?>
   <rss version="2.0"><channel>
     <item>
@@ -113,7 +114,8 @@ test('parseGovRssItems extracts scheme-relevant headlines and strips HTML/CDATA'
   assert.equal(items[0].feedName, 'PIB English Releases');
 
   const scheme = rssHeadlineToScheme(items[0]);
-  assert.equal(scheme.verifiedSource, true);
-  assert.equal(scheme.isPublished, true);
+  assert.equal(scheme.verifiedSource, false);
+  assert.equal(scheme.verificationLabel, 'Pending Verification');
+  assert.equal(scheme.isPublished, false);
   assert.equal(scheme.category, 'Education');
 });

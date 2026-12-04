@@ -80,6 +80,7 @@ import {
   mapOpportunityToPortal,
   mapOpportunityToScheme,
 } from '../services/opportunitiesService';
+import { subscribeToOpportunitiesRealtime } from '../services/supabaseRealtime';
 import {
   clearUserChatHistoryInFirestore,
   saveChatMessageToFirestore,
@@ -1042,8 +1043,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [isVerifiedFirebaseAdmin]);
 
-  const loadSupabaseOpportunities = React.useCallback(async (signal?: AbortSignal) => {
-    setSupabaseLoading(true);
+  const loadSupabaseOpportunities = React.useCallback(async (signal?: AbortSignal, options?: { silent?: boolean }) => {
+    if (!options?.silent) {
+      setSupabaseLoading(true);
+    }
     setSupabaseError(null);
     try {
       const payload = await fetchOpportunities({ include_sources: true, limit: 100 }, signal);
@@ -1069,17 +1072,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSupabasePortals(nextPortals);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
-      const msg = err instanceof Error ? err.message : 'Unable to load verified opportunities.';
-      setSupabaseError(msg);
+      if (!options?.silent) {
+        const msg = err instanceof Error ? err.message : 'Unable to load verified opportunities.';
+        setSupabaseError(msg);
+      }
     } finally {
-      setSupabaseLoading(false);
+      if (!options?.silent) {
+        setSupabaseLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     void loadSupabaseOpportunities(controller.signal);
-    return () => controller.abort();
+    const unsubscribeRealtime = subscribeToOpportunitiesRealtime(() => {
+      void loadSupabaseOpportunities(undefined, { silent: true });
+    });
+    return () => {
+      controller.abort();
+      unsubscribeRealtime();
+    };
   }, [loadSupabaseOpportunities]);
 
   // Sync theme & accessibility classes on <html>
@@ -2088,7 +2101,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     feed: SchemeFeedState,
     options?: { publishToFirestore?: boolean; trigger?: 'auto' | 'manual' },
   ): Promise<number> => {
-    const candidates = deduplicateSchemes(feed.discoveredSchemes || [], schemes).filter(
+    // Only auto-publish records that already carry verified provenance; pending discoveries stay in verification queue
+    const verifiedReady = (feed.discoveredSchemes || []).filter(
+      (item) => item.verifiedSource && item.isPublished !== false,
+    );
+    const candidates = deduplicateSchemes(verifiedReady, schemes).filter(
       (item) => !knownSchemeIdsRef.current.has(item.id),
     );
     if (candidates.length === 0) return 0;
@@ -2220,15 +2237,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
 
+      const reportDiscovered = data.discoveryReport?.opportunitiesDiscovered;
       const fresh = deduplicateSchemes(data.discoveredSchemes || [], schemes);
       const publishedToFirestore = await applyDiscoveredSchemes(data, {
-        publishToFirestore: opts?.publishToFirestore ?? true,
+        publishToFirestore: opts?.publishToFirestore ?? false,
         trigger: 'manual',
       });
 
+      void loadSupabaseOpportunities(undefined, { silent: true });
+
       return {
         ok: true,
-        discoveredCount: fresh.length,
+        discoveredCount: typeof reportDiscovered === 'number' ? reportDiscovered : fresh.length,
         publishedToFirestore,
       };
     } catch (err) {

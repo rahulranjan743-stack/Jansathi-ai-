@@ -6,6 +6,7 @@ import {
   Bot,
   Check,
   Copy,
+  ExternalLink,
   Globe,
   Mic,
   MicOff,
@@ -181,6 +182,9 @@ export const AIChatbot: React.FC = () => {
         timestamp: new Date().toISOString(),
         detectedLanguage: reply.detectedLanguage,
         recommendedOpportunities: reply.recommendedOpportunities,
+        ...(reply.webCitations.length > 0 ? { webCitations: reply.webCitations } : {}),
+        ...(reply.webSearchQueries.length > 0 ? { webSearchQueries: reply.webSearchQueries } : {}),
+        ...(reply.groundingUsed ? { groundingUsed: true } : {}),
         followUpQuestions: safeFollowUps,
         privacyRedacted:
           reply.privacyRedacted || clientRedaction.hadRedactions || assistantRedaction.hadRedactions,
@@ -497,6 +501,52 @@ export const AIChatbot: React.FC = () => {
                             </div>
                             <ArrowRight className="w-3.5 h-3.5 text-[#356AC3] dark:text-[#60A5FA] shrink-0" aria-hidden="true" />
                           </Link>
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.role === 'assistant' && !msg.error && msg.webCitations && msg.webCitations.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] dark:border-[#26384F] space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#66758A] dark:text-[#AAB8C8]">
+                          {t.chatbot.webCitationsLabel}
+                        </p>
+                        {msg.webCitations.map((citation) => (
+                          <a
+                            key={citation.uri}
+                            href={citation.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center justify-between gap-2 p-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F8FAFC] dark:bg-[#101B2B] hover:border-[#168C83] text-xs transition-colors"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-[#15345B] dark:text-[#F1F5F9] truncate">
+                                {citation.title}
+                              </p>
+                              <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                                    citation.isOfficialSource
+                                      ? 'bg-[#E8F5F2] dark:bg-[#132F35] text-[#168C83] dark:text-[#2CB6A7]'
+                                      : 'bg-[#E2E8F0]/70 dark:bg-[#26384F] text-[#475569] dark:text-[#CBD5E1]'
+                                  }`}
+                                >
+                                  {citation.isOfficialSource && (
+                                    <ShieldCheck className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                  )}
+                                  {citation.isOfficialSource
+                                    ? t.chatbot.officialSourceBadge
+                                    : t.chatbot.webSourceBadge}
+                                </span>
+                                <span className="text-[10px] text-[#66758A] dark:text-[#AAB8C8] truncate">
+                                  {citation.domain}
+                                </span>
+                              </div>
+                            </div>
+                            <ExternalLink
+                              className="w-3.5 h-3.5 text-[#66758A] dark:text-[#AAB8C8] shrink-0"
+                              aria-hidden="true"
+                            />
+                          </a>
                         ))}
                       </div>
                     )}

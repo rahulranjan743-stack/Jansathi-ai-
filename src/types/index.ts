@@ -99,7 +99,7 @@ export interface EmploymentPortal {
   sourceLastCheckedAt?: string;
   lastVerifiedAt?: string;
   verifiedSource: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
 }
 
 export interface Scheme {
@@ -129,7 +129,7 @@ export interface Scheme {
   applicationStatus: 'Open' | 'Closing Soon' | 'Upcoming';
   officialWebsite: string;
   isDemoSample: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
   verifiedSource: boolean;
   isPublished?: boolean;
   sourceFeed?: string;
@@ -156,6 +156,25 @@ export interface SchemeSyncGroundingSource {
   uri: string;
 }
 
+export interface DiscoverySyncReportSummary {
+  sourcesIntegrated: string[];
+  sourcesSucceeded: string[];
+  sourcesFailed: Array<{ id: string; name: string; reason: string }>;
+  rawItemsFetched: number;
+  opportunitiesDiscovered: number;
+  insertedCount: number;
+  updatedCount: number;
+  expiredDetectedCount: number;
+  expiredUpdatedCount: number;
+  duplicatesSkippedCount: number;
+  rejectedCount: number;
+  pendingVerificationCount: number;
+  writeMode: 'curator_jwt' | 'curator_env' | 'service_role' | 'read_only_discovery';
+  writeBlockedReason: string | null;
+  paidServiceRequired: false;
+  googleSearchUsed: false;
+}
+
 export interface SchemeFeedState {
   status: 'idle' | 'syncing' | 'ready' | 'error';
   lastCheckedAt: string | null;
@@ -165,6 +184,7 @@ export interface SchemeFeedState {
   rssHeadlines: SchemeFeedHeadline[];
   groundingSources: SchemeSyncGroundingSource[];
   discoveredSchemes: Scheme[];
+  discoveryReport?: DiscoverySyncReportSummary;
   error?: string | null;
 }
 
@@ -188,7 +208,7 @@ export interface GovJob {
   selectionProcess: string[];
   description: string;
   isDemoSample: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Demonstration Sample';
+  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
   verifiedSource: boolean;
 }
 
@@ -337,6 +357,13 @@ export interface ChatRecommendedOpportunity {
   detailPath: string;
 }
 
+export interface ChatWebCitation {
+  title: string;
+  uri: string;
+  domain: string;
+  isOfficialSource: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -344,6 +371,9 @@ export interface ChatMessage {
   timestamp: string;
   detectedLanguage?: Language;
   recommendedOpportunities?: ChatRecommendedOpportunity[];
+  webCitations?: ChatWebCitation[];
+  webSearchQueries?: string[];
+  groundingUsed?: boolean;
   followUpQuestions?: string[];
   error?: boolean;
   failedQuery?: string;

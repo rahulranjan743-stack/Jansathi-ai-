@@ -53,10 +53,7 @@ export function isOfficialGovUrl(rawUrl: string): boolean {
       host.endsWith('.gov.in') ||
       host === 'gov.in' ||
       host.endsWith('.nic.in') ||
-      host.endsWith('.org.in') ||
-      host === 'myscheme.gov.in' ||
-      host === 'india.gov.in' ||
-      host === 'pib.gov.in'
+      host === 'nic.in'
     );
   } catch {
     return false;
@@ -142,8 +139,9 @@ export function normalizeSchemeForFirestore(
     : 'https://www.myscheme.gov.in';
 
   const officialSource = isOfficialGovUrl(safeUrl);
-  const verifiedSource = Boolean(input.verifiedSource ?? officialSource);
-  const isDemoSample = input.isDemoSample ?? !verifiedSource;
+  const explicitPending = input.verificationLabel === 'Pending Verification';
+  const verifiedSource = explicitPending ? false : Boolean(input.verifiedSource ?? officialSource);
+  const isDemoSample = explicitPending ? false : (input.isDemoSample ?? !verifiedSource);
 
   const allowedStatus =
     input.applicationStatus === 'Closing Soon' || input.applicationStatus === 'Upcoming'
@@ -210,9 +208,13 @@ export function normalizeSchemeForFirestore(
     applicationStatus: allowedStatus,
     officialWebsite: safeUrl,
     isDemoSample,
-    verificationLabel: verifiedSource ? 'Verified Official Portal' : 'Demonstration Sample',
+    verificationLabel: explicitPending
+      ? 'Pending Verification'
+      : verifiedSource
+        ? 'Verified Official Portal'
+        : 'Demonstration Sample',
     verifiedSource,
-    isPublished: options?.isPublished ?? input.isPublished ?? true,
+    isPublished: options?.isPublished ?? input.isPublished ?? (explicitPending ? false : true),
     ...(options?.sourceFeed || input.sourceFeed
       ? { sourceFeed: String(options?.sourceFeed ?? input.sourceFeed).trim().slice(0, SCHEME_LIMITS.sourceFeedMax) }
       : {}),
@@ -351,12 +353,13 @@ export function rssHeadlineToScheme(headline: SchemeFeedHeadline): Scheme {
       deadline: 'Ongoing',
       applicationStatus: 'Open',
       officialWebsite: headline.link,
-      verifiedSource: isOfficialGovUrl(headline.link),
+      verifiedSource: false,
+      verificationLabel: 'Pending Verification',
       isDemoSample: false,
       lastUpdated: today,
     },
     {
-      isPublished: true,
+      isPublished: false,
       sourceFeed: `${headline.feedName} RSS`,
       discoveredAt: today,
     },

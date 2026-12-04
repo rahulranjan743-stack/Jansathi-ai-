@@ -7,6 +7,7 @@ import { filterSchemes } from '../utils/filterUtils';
 import { SchemeCard } from '../components/SchemeCard';
 import { ScamAwarenessBanner } from '../components/ScamAwarenessBanner';
 import { fetchOpportunities, mapOpportunityToScheme } from '../services/opportunitiesService';
+import { subscribeToOpportunitiesRealtime } from '../services/supabaseRealtime';
 import type { Scheme } from '../types';
 
 export const SchemesPage: React.FC = () => {
@@ -56,8 +57,10 @@ export const SchemesPage: React.FC = () => {
   }, [query]);
 
   const loadSchemes = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
+    async (signal?: AbortSignal, options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setError(null);
       try {
         const stateScope =
@@ -81,13 +84,17 @@ export const SchemesPage: React.FC = () => {
         setApiSchemes(mapped);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to fetch verified government schemes right now.';
-        setError(message);
+        if (!options?.silent) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'Unable to fetch verified government schemes right now.';
+          setError(message);
+        }
       } finally {
-        setLoading(false);
+        if (!options?.silent) {
+          setLoading(false);
+        }
       }
     },
     [debouncedQuery, level, state],
@@ -96,7 +103,13 @@ export const SchemesPage: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     void loadSchemes(controller.signal);
-    return () => controller.abort();
+    const unsubscribeRealtime = subscribeToOpportunitiesRealtime(() => {
+      void loadSchemes(undefined, { silent: true });
+    });
+    return () => {
+      controller.abort();
+      unsubscribeRealtime();
+    };
   }, [loadSchemes, reloadNonce]);
 
   const filtered = useMemo(
