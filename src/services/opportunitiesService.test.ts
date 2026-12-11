@@ -221,3 +221,136 @@ test('individual job vacancy records with closing dates map to GovJob rather tha
   assert.equal(mappedJob.ageLimit, '18 - 32 years');
   assert.equal(mappedJob.closingDate, '2027-04-30');
 });
+
+test('buildOpportunitiesQueryString includes verification_status filter and pending mapper sets Auto-discovered — Verification Pending', () => {
+  const qsPending = buildOpportunitiesQueryString({
+    category: 'scheme',
+    verification_status: 'pending',
+  });
+  assert.equal(new URLSearchParams(qsPending).get('verification_status'), 'pending');
+
+  const qsVerified = buildOpportunitiesQueryString({
+    verification_status: 'verified',
+  });
+  assert.equal(new URLSearchParams(qsVerified).get('verification_status'), 'verified');
+
+  const pendingSchemeApi: ApiOpportunity = {
+    ...SAMPLE_CSSS,
+    id: 'auto-pm-vidyalaxmi-2027',
+    verification_status: 'pending',
+    is_verified: false,
+    is_pending: true,
+    last_verified_at: null,
+    original_source_url: 'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=2071001',
+    application_url: 'https://pmvidyalaxmi.gov.in/',
+    eligibility: {
+      topical_category: 'Education',
+      summary: 'Meritorious students applying via PM Vidyalaxmi.',
+      _sourceMeta: {
+        sourceUrl: 'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=2071001',
+      },
+    },
+  };
+
+  const mappedPendingScheme = mapOpportunityToScheme(pendingSchemeApi);
+  assert.equal(mappedPendingScheme.verifiedSource, false);
+  assert.equal(mappedPendingScheme.verificationLabel, 'Auto-discovered — Verification Pending');
+  assert.equal(
+    mappedPendingScheme.sourceUrl,
+    'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=2071001',
+  );
+  assert.equal(mappedPendingScheme.officialWebsite, 'https://pmvidyalaxmi.gov.in/');
+
+  const pendingJobApi: ApiOpportunity = {
+    ...SAMPLE_NCS,
+    id: 'auto-upsc-engg-2027',
+    title: 'UPSC Engineering Recruitment 2027',
+    verification_status: 'pending',
+    is_verified: false,
+    is_pending: true,
+    last_verified_at: null,
+    application_deadline: '2027-05-01',
+    application_url: 'https://upsc.gov.in/apply',
+    original_source_url: 'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=88881',
+    eligibility: {
+      summary: 'Engineering graduates',
+      vacancies: 450,
+    },
+  };
+
+  const mappedPendingJob = mapOpportunityToJob(pendingJobApi);
+  assert.equal(mappedPendingJob.verifiedSource, false);
+  assert.equal(mappedPendingJob.verificationLabel, 'Auto-discovered — Verification Pending');
+  assert.equal(
+    mappedPendingJob.sourceUrl,
+    'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=88881',
+  );
+  assert.equal(
+    mappedPendingJob.officialNotificationUrl,
+    'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=88881',
+  );
+  assert.equal(mappedPendingJob.applyUrl, 'https://upsc.gov.in/apply');
+
+  const pendingPortalApi: ApiOpportunity = {
+    ...SAMPLE_NCS,
+    id: 'auto-ncs-portal-notice',
+    verification_status: 'pending',
+    is_verified: false,
+    is_pending: true,
+    last_verified_at: null,
+    original_source_url: 'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=77712',
+  };
+  const mappedPendingPortal = mapOpportunityToPortal(pendingPortalApi);
+  assert.equal(mappedPendingPortal.verifiedSource, false);
+  assert.equal(mappedPendingPortal.verificationLabel, 'Auto-discovered — Verification Pending');
+  assert.equal(
+    mappedPendingPortal.sourceUrl,
+    'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=77712',
+  );
+});
+
+test('buildOpportunitiesQueryString and mapOpportunityToScheme support expired/inactive historical records and entity decoding', () => {
+  const qsExpired = buildOpportunitiesQueryString({
+    category: 'scheme',
+    include_expired: true,
+    status: 'expired',
+  });
+  const parsed = new URLSearchParams(qsExpired);
+  assert.equal(parsed.get('include_expired'), 'true');
+  assert.equal(parsed.get('status'), 'expired');
+
+  const expiredHistorical: ApiOpportunity = {
+    ...SAMPLE_CSSS,
+    id: '22222222-2222-4222-8222-000000000099',
+    title: 'J&#038;K Student Scholarship &#8217;24',
+    description: 'Historical scholarship for economically weaker students &amp; girls.',
+    status: 'expired',
+    is_active: false,
+    application_deadline: '2025-03-31',
+    created_at: '2025-01-15T09:00:00Z',
+  };
+
+  const mappedExpired = mapOpportunityToScheme(expiredHistorical);
+  assert.equal(mappedExpired.title, 'J&K Student Scholarship ’24');
+  assert.equal(mappedExpired.applicationStatus, 'Expired');
+  assert.equal(mappedExpired.lifecycleStatus, 'expired');
+  assert.equal(mappedExpired.discoveredAt, '2025-01-15');
+  assert.equal(mappedExpired.verifiedSource, true);
+
+  const inactiveHistorical: ApiOpportunity = {
+    ...SAMPLE_PMJDY,
+    id: '22222222-2222-4222-8222-000000000098',
+    status: 'inactive',
+    is_active: false,
+    verification_status: 'pending',
+    is_verified: false,
+    is_pending: true,
+    created_at: '2025-06-10T10:00:00Z',
+  };
+  const mappedInactive = mapOpportunityToScheme(inactiveHistorical);
+  assert.equal(mappedInactive.applicationStatus, 'Inactive');
+  assert.equal(mappedInactive.lifecycleStatus, 'inactive');
+  assert.equal(mappedInactive.discoveredAt, '2025-06-10');
+  assert.equal(mappedInactive.verifiedSource, false);
+});
+

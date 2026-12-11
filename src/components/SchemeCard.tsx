@@ -1,6 +1,16 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, CheckCircle2, Clock, ExternalLink, Scale, ArrowRight } from 'lucide-react';
+import {
+  Bookmark,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Scale,
+  ArrowRight,
+  AlertTriangle,
+  Archive,
+  Sparkles,
+} from 'lucide-react';
 import { Scheme } from '../types';
 import { useApp } from '../context/AppContext';
 import { getDaysRemaining } from '../utils/filterUtils';
@@ -8,40 +18,127 @@ import { getDaysRemaining } from '../utils/filterUtils';
 interface SchemeCardProps {
   scheme: Scheme;
   showCompare?: boolean;
+  matchReasons?: string[];
+  onShowRelated?: () => void;
+  isSelectedForRelated?: boolean;
+  showLifecycleStatus?: boolean;
 }
 
-export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = false }) => {
+export const SchemeCard: React.FC<SchemeCardProps> = ({
+  scheme,
+  showCompare = false,
+  matchReasons,
+  onShowRelated,
+  isSelectedForRelated = false,
+  showLifecycleStatus = false,
+}) => {
   const { savedSchemeIds, toggleSaveScheme, compareIds, toggleCompareScheme, t } = useApp();
   const isSaved = savedSchemeIds.includes(scheme.id);
   const isCompared = compareIds.includes(scheme.id);
   const daysLeft = getDaysRemaining(scheme.deadline);
 
-  const isExpired = daysLeft !== null && daysLeft < 0;
-  const isClosingSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 25;
+  const isDiscontinued =
+    scheme.applicationStatus === 'Discontinued' || scheme.lifecycleStatus === 'discontinued';
+  const isExpired =
+    !isDiscontinued &&
+    (scheme.applicationStatus === 'Expired' ||
+      scheme.lifecycleStatus === 'expired' ||
+      (daysLeft !== null && daysLeft < 0));
+  const isInactive =
+    !isDiscontinued &&
+    !isExpired &&
+    (scheme.applicationStatus === 'Inactive' || scheme.lifecycleStatus === 'inactive');
+  const isClosingSoon =
+    !isDiscontinued &&
+    !isExpired &&
+    !isInactive &&
+    (scheme.applicationStatus === 'Closing Soon' || (daysLeft !== null && daysLeft >= 0 && daysLeft <= 25));
+
+  const dateLabel = scheme.verifiedSource
+    ? scheme.lastUpdated
+      ? `Verified ${scheme.lastUpdated}`
+      : null
+    : scheme.discoveredAt || scheme.lastUpdated
+      ? `Discovered ${scheme.discoveredAt || scheme.lastUpdated}`
+      : null;
+
+  const statusText = isDiscontinued
+    ? 'Discontinued'
+    : isExpired
+      ? 'Expired'
+      : isInactive
+        ? 'Inactive'
+        : isClosingSoon
+          ? 'Closing Soon'
+          : 'Active';
 
   return (
-    <article className="js-card flex flex-col justify-between p-5 transition-colors hover:border-[#168C83] dark:hover:border-[#2CB6A7]">
+    <article
+      className={`js-card flex flex-col justify-between p-5 transition-colors ${
+        isSelectedForRelated
+          ? 'border-[#168C83] dark:border-[#2CB6A7] ring-1 ring-[#168C83]/40'
+          : 'hover:border-[#168C83] dark:hover:border-[#2CB6A7]'
+      }`}
+    >
       <div>
         <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
-            <span className="font-semibold text-[#168C83] dark:text-[#2CB6A7]">{scheme.category}</span>
-            <span aria-hidden="true">·</span>
-            <span>{scheme.level === 'Central' ? 'Central Govt' : scheme.state}</span>
-            <span aria-hidden="true">·</span>
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                scheme.verificationLabel === 'Pending Verification'
-                  ? 'text-[#B45309] dark:text-[#FBBF24]'
-                  : 'text-[#21865B] dark:text-[#34D399]'
+          <div className="space-y-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-[#168C83] dark:text-[#2CB6A7]">
+                {scheme.subcategory ? `${scheme.category} · ${scheme.subcategory}` : scheme.category}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{scheme.level === 'Central' ? 'Central Govt' : scheme.state}</span>
+              {scheme.priorityTier === 'high' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[#356AC3] dark:text-[#60A5FA]">
+                    High Priority Match
+                  </span>
+                </>
+              )}
+              {(showLifecycleStatus || isDiscontinued || isExpired || isInactive) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      isDiscontinued || isExpired
+                        ? 'text-[#D94B4B] dark:text-[#F87171]'
+                        : isInactive
+                          ? 'text-[#64748B] dark:text-[#94A3B8]'
+                          : isClosingSoon
+                            ? 'text-[#D99527] dark:text-[#F29D38]'
+                            : 'text-[#21865B] dark:text-[#34D399]'
+                    }`}
+                  >
+                    {isDiscontinued || isExpired ? (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : isInactive ? (
+                      <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : null}
+                    {statusText}
+                  </span>
+                </>
+              )}
+            </div>
+            <div
+              className={`inline-flex items-center gap-1 font-semibold ${
+                scheme.verifiedSource
+                  ? 'text-[#21865B] dark:text-[#34D399]'
+                  : 'text-[#B45309] dark:text-[#FBBF24]'
               }`}
             >
-              {scheme.verificationLabel === 'Pending Verification' ? (
-                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              ) : (
+              {scheme.verifiedSource ? (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               )}
-              {scheme.verificationLabel}
-            </span>
+              <span>
+                {scheme.verificationLabel === 'Pending Verification'
+                  ? 'Auto-discovered — Verification Pending'
+                  : scheme.verificationLabel}
+              </span>
+            </div>
           </div>
 
           <button
@@ -65,11 +162,30 @@ export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = fa
           </Link>
         </h3>
 
-        <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">{scheme.department}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+          <span>{scheme.department}</span>
+          {dateLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{dateLabel}</span>
+            </>
+          )}
+        </div>
 
         <p className="mt-3 text-sm text-[#243449] dark:text-[#CBD5E1] leading-relaxed line-clamp-2">
           {scheme.description}
         </p>
+
+        {matchReasons && matchReasons.length > 0 ? (
+          <p className="mt-2.5 text-xs text-[#168C83] dark:text-[#2CB6A7] font-medium flex items-start gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>Matched by: {matchReasons.join(' · ')}</span>
+          </p>
+        ) : scheme.matchedKeywords && scheme.matchedKeywords.length > 0 ? (
+          <p className="mt-2.5 text-xs text-[#66758A] dark:text-[#AAB8C8] font-medium">
+            Keywords: <span className="text-[#15345B] dark:text-[#E2E8F0]">{scheme.matchedKeywords.slice(0, 3).join(' · ')}</span>
+          </p>
+        ) : null}
 
         <div className="mt-4 pt-3 border-t border-[#E2E8F0] dark:border-[#26384F] space-y-2 text-xs">
           <div>
@@ -80,10 +196,18 @@ export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = fa
             <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">Eligibility: </span>
             <span className="text-[#66758A] dark:text-[#AAB8C8]">{scheme.eligibilitySummary}</span>
           </div>
-          {scheme.sourceName && (
-            <div>
-              <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">Source: </span>
-              <span className="text-[#66758A] dark:text-[#AAB8C8]">{scheme.sourceName}</span>
+          {(scheme.sourceUrl || scheme.officialWebsite !== '#') && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">Official Source: </span>
+              <a
+                href={scheme.sourceUrl || scheme.officialWebsite}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#168C83] dark:text-[#2CB6A7] font-medium hover:underline break-all"
+              >
+                {scheme.sourceName || 'Official Government Notice'}
+                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+              </a>
             </div>
           )}
         </div>
@@ -94,19 +218,44 @@ export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = fa
           <span className="text-[#66758A] dark:text-[#AAB8C8]">{t.common.deadline}: </span>
           <span
             className={`font-semibold ${
-              isExpired
+              isDiscontinued || isExpired
                 ? 'text-[#D94B4B] dark:text-[#F87171]'
-                : isClosingSoon
-                  ? 'text-[#D99527] dark:text-[#F29D38]'
-                  : 'text-[#15345B] dark:text-[#F1F5F9]'
+                : isInactive
+                  ? 'text-[#64748B] dark:text-[#94A3B8]'
+                  : isClosingSoon
+                    ? 'text-[#D99527] dark:text-[#F29D38]'
+                    : 'text-[#15345B] dark:text-[#F1F5F9]'
             }`}
           >
             {scheme.deadline === 'Ongoing' ? t.common.ongoing : scheme.deadline}
-            {daysLeft !== null && daysLeft >= 0 ? ` (${daysLeft}d left)` : isExpired ? ' (Closed)' : ''}
+            {isDiscontinued
+              ? ' (Discontinued)'
+              : isExpired
+                ? ' (Expired)'
+                : isInactive
+                  ? ' (Inactive)'
+                  : daysLeft !== null && daysLeft >= 0
+                    ? ` (${daysLeft}d left)`
+                    : ''}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onShowRelated && (
+            <button
+              type="button"
+              onClick={onShowRelated}
+              aria-pressed={isSelectedForRelated}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isSelectedForRelated
+                  ? 'border-[#168C83] bg-[#E8F5F2] text-[#168C83] dark:bg-[#132F35] dark:text-[#2CB6A7] dark:border-[#2CB6A7]'
+                  : 'border-[#E2E8F0] dark:border-[#26384F] text-[#15345B] dark:text-[#E2E8F0] hover:border-[#168C83] hover:text-[#168C83]'
+              }`}
+            >
+              {isSelectedForRelated ? 'Related Shown' : 'View Related Schemes'}
+            </button>
+          )}
+
           {showCompare && (
             <button
               type="button"
@@ -130,7 +279,7 @@ export const SchemeCard: React.FC<SchemeCardProps> = ({ scheme, showCompare = fa
             aria-label={`Official website for ${scheme.shortTitle || scheme.title}`}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8] hover:text-[#15345B] dark:hover:text-[#F29D38] transition-colors whitespace-nowrap shrink-0"
           >
-            Portal <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            Apply / Portal <ExternalLink className="w-3 h-3" aria-hidden="true" />
           </a>
 
           <Link

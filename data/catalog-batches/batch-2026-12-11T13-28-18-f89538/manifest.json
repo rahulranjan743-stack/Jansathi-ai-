@@ -1,0 +1,252 @@
+{
+  "batchId": "batch-2026-12-11T13-28-18-f89538",
+  "createdAt": "2026-12-11T13:28:18.774Z",
+  "phase": "multi_sector",
+  "status": "staged_pending_review",
+  "targetCategories": [
+    "Healthcare",
+    "Education",
+    "Agriculture",
+    "Housing",
+    "Women and Child Development",
+    "Employment",
+    "Business",
+    "Pension",
+    "Financial Assistance",
+    "Skill Development"
+  ],
+  "sourcesAccessed": [
+    {
+      "sourceId": "ogd-data-gov-in",
+      "sourceName": "Open Government Data (OGD) Platform India — data.gov.in",
+      "url": "https://data.gov.in/",
+      "status": "skipped_policy",
+      "reason": "Optional data.gov.in OGD API disabled (key not configured); manual GODL CSV/JSON dataset upload and public ministry sources remain active.",
+      "licenseOrTerms": "Government Open Data License - India (GODL); optional DATA_GOV_IN_API_KEY or manual CSV/JSON upload.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "india-gov-portal",
+      "sourceName": "National Portal of India — india.gov.in",
+      "url": "https://www.india.gov.in/my-government/schemes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "National Portal of India Copyright Policy; accurate reproduction with attribution.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "pib-national-rss",
+      "sourceName": "Press Information Bureau (PIB) — National & Ministry RSS",
+      "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Reg=3",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "PIB Official Government Press Releases & Scheme Notifications; public factual attribution.",
+      "documentsInspected": 5,
+      "candidatesExtracted": 2,
+      "filteredAnnouncementsCount": 7
+    },
+    {
+      "sourceId": "newsonair-gov-rss",
+      "sourceName": "Prasar Bharati / Akashvani News — Official Policy RSS",
+      "url": "https://www.newsonair.gov.in/rss-feeds/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "Prasar Bharati public broadcaster official policy feed.",
+      "documentsInspected": 3,
+      "candidatesExtracted": 2,
+      "filteredAnnouncementsCount": 3
+    },
+    {
+      "sourceId": "sfac-agri-fpo",
+      "sourceName": "Small Farmers' Agri-Business Consortium (SFAC) — Ministry of Agriculture",
+      "url": "https://sfacindia.com/sitemap.xml",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "SFAC (Dept of Agriculture & Farmers Welfare) public scheme pages, FPO & Venture Capital Assistance docs.",
+      "documentsInspected": 11,
+      "candidatesExtracted": 1,
+      "filteredAnnouncementsCount": 7
+    },
+    {
+      "sourceId": "ncdc-cooperative-schemes",
+      "sourceName": "National Cooperative Development Corporation (NCDC) — Ministry of Cooperation",
+      "url": "https://www.ncdc.in/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "NCDC statutory corporation under Ministry of Cooperation; public scheme circulars & PDF guidelines.",
+      "documentsInspected": 11,
+      "candidatesExtracted": 2,
+      "filteredAnnouncementsCount": 8
+    },
+    {
+      "sourceId": "agriwelfare-portal",
+      "sourceName": "Department of Agriculture & Farmers Welfare — agriwelfare.gov.in",
+      "url": "https://agriwelfare.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": 403,
+      "reason": "Returns HTTP 403 Forbidden to automated client requests.",
+      "licenseOrTerms": "Ministry of Agriculture & Farmers Welfare; WAF currently blocks automated requests (HTTP 403).",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "dahd-livestock",
+      "sourceName": "Dept of Animal Husbandry & Dairying (DAHD) — dahd.gov.in",
+      "url": "https://dahd.gov.in/schemes-programmes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "Ministry of Fisheries, Animal Husbandry & Dairying; robots.txt Allow: /.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "dof-fisheries",
+      "sourceName": "Department of Fisheries (DoF) — dof.gov.in",
+      "url": "https://dof.gov.in/schemes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "Dept of Fisheries official portal; robots.txt Allow: /.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "dbt-bharat-directory",
+      "sourceName": "Direct Benefit Transfer (DBT) Mission — dbtbharat.gov.in",
+      "url": "https://dbtbharat.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": 200,
+      "reason": "Copyright Policy prohibits reproducing content partially or fully without due permission from DBT Mission, Cabinet Secretariat.",
+      "licenseOrTerms": "Copyright Policy requires due permission for content reproduction; Hyperlinking Policy allows outbound referral with attribution.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "rural-dev-ministry",
+      "sourceName": "Ministry of Rural Development — rural.gov.in",
+      "url": "https://rural.gov.in/en/schemes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "Ministry of Rural Development; robots.txt Allow: /.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "depwd-disability-dept",
+      "sourceName": "Dept of Empowerment of Persons with Disabilities (DEPwD) — depwd.gov.in",
+      "url": "https://depwd.gov.in/schemes/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "DEPwD official public Divyangjan welfare schemes and scholarship listings.",
+      "documentsInspected": 9,
+      "candidatesExtracted": 6,
+      "filteredAnnouncementsCount": 2
+    },
+    {
+      "sourceId": "mohua-housing-ministry",
+      "sourceName": "Ministry of Housing and Urban Affairs — mohua.gov.in",
+      "url": "https://mohua.gov.in/",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "MoHUA public urban housing, PMAY-U & PM SVANidhi scheme information.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "kerala-agriculture-portal",
+      "sourceName": "Department of Agriculture Development & Farmers Welfare, Kerala",
+      "url": "https://keralaagriculture.gov.in/sitemap.rss",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "Govt of Kerala Dept of Agriculture public schemes, circulars, and notifications.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "mahadbt-maharashtra",
+      "sourceName": "MahaDBT Portal — Government of Maharashtra",
+      "url": "https://mahadbt.maharashtra.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": null,
+      "reason": "Requires written permission or blocked by portal WAF.",
+      "licenseOrTerms": "MahaIT / Govt of Maharashtra; automated bulk querying prohibited without authorization.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "sevasindhu-karnataka",
+      "sourceName": "Seva Sindhu — Government of Karnataka",
+      "url": "https://sevasindhu.karnataka.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": null,
+      "reason": "Requires written permission or blocked by portal WAF.",
+      "licenseOrTerms": "e-District Karnataka; transactional APIs restricted to authorized CSC/state channels.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    },
+    {
+      "sourceId": "myscheme-prohibited",
+      "sourceName": "myScheme National Platform (Scraping Prohibited)",
+      "url": "https://www.myscheme.gov.in/",
+      "status": "prohibited",
+      "reason": "Scraping explicitly prohibited by Terms of Use (requires API Setu approval).",
+      "licenseOrTerms": "Terms of Use prohibit bots, scraper tools, or automated copying without written myScheme/NeGD authorization.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0,
+      "filteredAnnouncementsCount": 0
+    }
+  ],
+  "summary": {
+    "totalCandidates": 13,
+    "completeEvidenceCount": 8,
+    "incompleteEvidenceCount": 5,
+    "inaccessibleCount": 0,
+    "uniqueNewCount": 6,
+    "duplicateInCatalogCount": 0,
+    "duplicateInBatchCount": 7,
+    "citizenBenefitCount": 13,
+    "nonSchemeAnnouncementCount": 27,
+    "recordTypeCounts": {
+      "Scheme": 13
+    },
+    "historicalCategoryCounts": {
+      "Skill Development and Training": 2,
+      "Housing": 1,
+      "Women and Child Welfare": 1,
+      "Agriculture and Farmers": 2,
+      "SC/ST/OBC Welfare": 1,
+      "Disability Welfare": 6
+    },
+    "subcategoryCounts": {
+      "Skill Development": 2,
+      "Housing": 1,
+      "Women and Child Development": 1,
+      "Agriculture": 3,
+      "Financial Assistance": 6
+    },
+    "stateScopeCounts": {
+      "Central": 13
+    }
+  },
+  "approvedBy": null,
+  "approvedAt": null,
+  "importLog": null,
+  "rollbackLog": null
+}

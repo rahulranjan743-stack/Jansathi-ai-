@@ -57,6 +57,8 @@ export interface ApiSource {
 export interface ApiEligibilityDetails {
   summary?: string;
   topicalCategory?: string;
+  subcategory?: string;
+  beneficiaryGroups?: string[];
   criteria?: string[];
   exclusions?: string[];
   reservation?: string;
@@ -64,6 +66,13 @@ export interface ApiEligibilityDetails {
   educationRequirement?: string;
   incomeLimitInr?: number;
   registrationFeeInr?: number;
+  matchedKeywordGroups?: string[];
+  matchedKeywords?: string[];
+  relevanceScore?: number;
+  priorityScore?: number;
+  priorityTier?: 'high' | 'medium' | 'standard';
+  canonicalSlug?: string;
+  aliases?: string[];
 }
 
 export interface ApiBenefitsDetails {
@@ -99,7 +108,11 @@ export interface EmploymentPortal {
   sourceLastCheckedAt?: string;
   lastVerifiedAt?: string;
   verifiedSource: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
+  verificationLabel:
+    | 'Verified Official Portal'
+    | 'Auto-discovered — Verification Pending'
+    | 'Pending Verification'
+    | 'Demonstration Sample';
 }
 
 export interface Scheme {
@@ -107,6 +120,8 @@ export interface Scheme {
   title: string;
   shortTitle?: string;
   category: SchemeCategory;
+  subcategory?: string;
+  beneficiaryGroups?: string[];
   department: string;
   level: 'Central' | 'State';
   state: string; // 'All India' or specific state
@@ -126,22 +141,43 @@ export interface Scheme {
   applicationSteps: string[];
   faqs: FAQItem[];
   deadline: string; // ISO date string or 'Ongoing'
-  applicationStatus: 'Open' | 'Closing Soon' | 'Upcoming';
+  applicationStatus: 'Open' | 'Closing Soon' | 'Upcoming' | 'Expired' | 'Inactive' | 'Discontinued';
+  lifecycleStatus?: 'active' | 'expired' | 'inactive' | 'discontinued';
   officialWebsite: string;
   isDemoSample: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
+  verificationLabel:
+    | 'Verified Official Portal'
+    | 'Auto-discovered — Verification Pending'
+    | 'Pending Verification'
+    | 'Demonstration Sample';
   verifiedSource: boolean;
   isPublished?: boolean;
   sourceFeed?: string;
   discoveredAt?: string;
+  launchDate?: string;
   lastUpdated: string;
   sourceName?: string;
   sourceUrl?: string;
   sourceLastCheckedAt?: string;
   lastVerifiedAt?: string;
+  canonicalSlug?: string;
+  aliases?: string[];
   apiEligibility?: ApiEligibilityDetails;
   apiBenefits?: ApiBenefitsDetails;
   fromApi?: boolean;
+  matchedKeywordGroups?: string[];
+  matchedKeywords?: string[];
+  relevanceScore?: number;
+  priorityScore?: number;
+  priorityTier?: 'high' | 'medium' | 'standard';
+}
+
+export interface RelatedSchemeMatch {
+  scheme: Scheme;
+  score: number;
+  matchReasons: string[];
+  sharedBeneficiaries: string[];
+  sharedKeywords: string[];
 }
 
 export interface SchemeFeedHeadline {
@@ -158,6 +194,7 @@ export interface SchemeSyncGroundingSource {
 
 export interface DiscoverySyncReportSummary {
   sourcesIntegrated: string[];
+  sourcesDisabledOptional?: string[];
   sourcesSucceeded: string[];
   sourcesFailed: Array<{ id: string; name: string; reason: string }>;
   rawItemsFetched: number;
@@ -169,6 +206,9 @@ export interface DiscoverySyncReportSummary {
   duplicatesSkippedCount: number;
   rejectedCount: number;
   pendingVerificationCount: number;
+  prioritizedCount?: number;
+  matchedGroupCounts?: Record<string, number>;
+  keywordConfigVersion?: number;
   writeMode: 'curator_jwt' | 'curator_env' | 'service_role' | 'read_only_discovery';
   writeBlockedReason: string | null;
   paidServiceRequired: false;
@@ -208,8 +248,16 @@ export interface GovJob {
   selectionProcess: string[];
   description: string;
   isDemoSample: boolean;
-  verificationLabel: 'Verified Official Portal' | 'Pending Verification' | 'Demonstration Sample';
+  verificationLabel:
+    | 'Verified Official Portal'
+    | 'Auto-discovered — Verification Pending'
+    | 'Pending Verification'
+    | 'Demonstration Sample';
   verifiedSource: boolean;
+  sourceName?: string;
+  sourceUrl?: string;
+  lastUpdated?: string;
+  lastVerifiedAt?: string;
 }
 
 export interface FamilyMember {

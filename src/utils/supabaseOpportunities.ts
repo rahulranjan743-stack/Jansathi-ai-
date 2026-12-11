@@ -50,13 +50,23 @@ export interface SupabaseSavedOpportunityRow {
   opportunities?: SupabaseOpportunityRow | SupabaseOpportunityRow[] | null;
 }
 
+export type VerificationStatusFilter = 'all' | 'verified' | 'pending';
+
+export type OpportunityStatusFilter = 'active' | 'all' | 'expired' | 'inactive' | 'discontinued';
+
 export interface OpportunityQueryFilters {
   category?: string;
+  topicalCategory?: string;
+  subcategory?: string;
+  beneficiaryGroup?: string;
   state?: string;
   district?: string;
   stateScope?: string;
   includeNational: boolean;
   includeSources: boolean;
+  includeExpired: boolean;
+  status: OpportunityStatusFilter;
+  verificationStatus: VerificationStatusFilter;
   q?: string;
   limit: number;
   offset: number;
@@ -88,7 +98,9 @@ export interface FormattedOpportunity {
   verification_status: string | null;
   status: string | null;
   is_verified: boolean;
+  is_pending: boolean;
   is_active: boolean;
+  original_source_url: string | null;
   last_verified_at: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -104,6 +116,51 @@ export interface ProfileUpdatePayload {
 
 const VALID_LANGUAGES = new Set<SupportedProfileLanguage>(['en', 'hi', 'kn']);
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+  ndash: '–',
+  mdash: '—',
+};
+
+export function decodeHtmlEntities(raw: string | null | undefined): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  return raw
+    .replace(/&#(\d{1,6});/g, (_full, codeStr: string) => {
+      const code = Number(codeStr);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (_full, hexStr: string) => {
+      const code = Number.parseInt(hexStr, 16);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name: string) => {
+      const replacement = NAMED_HTML_ENTITIES[name.toLowerCase()];
+      return replacement !== undefined ? replacement : full;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function sanitizeHttpUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -133,16 +190,43 @@ export function isValidIdentifier(raw: unknown): raw is string {
   return typeof raw === 'string' && SAFE_ID_PATTERN.test(raw.trim());
 }
 
+export function isUuid(raw: unknown): raw is string {
+  return typeof raw === 'string' && UUID_PATTERN.test(raw.trim());
+}
+
 export function isOpportunityVerified(row: Pick<SupabaseOpportunityRow, 'verification_status'>): boolean {
   return String(row.verification_status ?? '')
     .trim()
     .toLowerCase() === 'verified';
 }
 
+export function isOpportunityPending(row: Pick<SupabaseOpportunityRow, 'verification_status'>): boolean {
+  return String(row.verification_status ?? '')
+    .trim()
+    .toLowerCase() === 'pending';
+}
+
 export function isOpportunityActive(row: Pick<SupabaseOpportunityRow, 'status'>): boolean {
   return String(row.status ?? '')
     .trim()
     .toLowerCase() === 'active';
+}
+
+function readSourceMetaUrl(container: unknown): string | null {
+  if (!container || typeof container !== 'object' || Array.isArray(container)) return null;
+  const meta = (container as Record<string, unknown>)._sourceMeta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  return sanitizeHttpUrl((meta as Record<string, unknown>).sourceUrl);
+}
+
+export function extractOriginalSourceUrl(row: Pick<SupabaseOpportunityRow, 'eligibility' | 'benefits' | 'sources' | 'application_url'>): string | null {
+  const fromElig = readSourceMetaUrl(row.eligibility);
+  if (fromElig) return fromElig;
+  const fromBenefits = readSourceMetaUrl(row.benefits);
+  if (fromBenefits) return fromBenefits;
+  const formattedSource = formatSourceRecord(row.sources);
+  if (formattedSource?.website_url) return formattedSource.website_url;
+  return sanitizeHttpUrl(row.application_url);
 }
 
 function normalizeFilterString(raw: unknown, maxLen: number): string | undefined {
@@ -154,11 +238,29 @@ function normalizeFilterString(raw: unknown, maxLen: number): string | undefined
   return trimmed.slice(0, maxLen);
 }
 
+export function normalizeVerificationStatusFilter(raw: unknown): VerificationStatusFilter {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (normalized === 'verified') return 'verified';
+  if (normalized === 'pending' || normalized === 'auto-discovered' || normalized === 'autodiscovered') {
+    return 'pending';
+  }
+  return 'all';
+}
+
 export function parseOpportunityQueryParams(query: Record<string, unknown>): OpportunityQueryFilters {
   const category = normalizeFilterString(query.category, 80);
+  const topicalCategory = normalizeFilterString(query.topical_category ?? query.topicalCategory, 80);
+  const subcategory = normalizeFilterString(query.subcategory, 100);
+  const beneficiaryGroup = normalizeFilterString(
+    query.beneficiary_group ?? query.beneficiaryGroup,
+    80,
+  );
   const state = normalizeFilterString(query.state, 80);
   const district = normalizeFilterString(query.district, 100);
   const stateScope = normalizeFilterString(query.state_scope ?? query.stateScope, 40);
+  const verificationStatus = normalizeVerificationStatusFilter(
+    query.verification_status ?? query.verificationStatus,
+  );
   const q = sanitizePostgrestSearchTerm(query.q ?? query.search);
 
   const includeNationalRaw = String(query.include_national ?? query.includeNational ?? '')
@@ -171,6 +273,19 @@ export function parseOpportunityQueryParams(query: Record<string, unknown>): Opp
     .toLowerCase();
   const includeSources = includeSourcesRaw !== 'false' && includeSourcesRaw !== '0';
 
+  const includeExpiredRaw = String(query.include_expired ?? query.includeExpired ?? '')
+    .trim()
+    .toLowerCase();
+  const includeExpired = includeExpiredRaw === 'true' || includeExpiredRaw === '1';
+
+  const statusRaw = String(query.status ?? '').trim().toLowerCase();
+  let status: OpportunityStatusFilter = 'active';
+  if (statusRaw === 'all') status = 'all';
+  else if (statusRaw === 'expired') status = 'expired';
+  else if (statusRaw === 'inactive' || statusRaw === 'archived') status = 'inactive';
+  else if (statusRaw === 'discontinued') status = 'discontinued';
+  else if (includeExpired) status = 'all';
+
   const parsedLimit = Number(query.limit);
   const limit = Number.isFinite(parsedLimit)
     ? Math.min(100, Math.max(1, Math.floor(parsedLimit)))
@@ -178,16 +293,22 @@ export function parseOpportunityQueryParams(query: Record<string, unknown>): Opp
 
   const parsedOffset = Number(query.offset);
   const offset = Number.isFinite(parsedOffset)
-    ? Math.min(10000, Math.max(0, Math.floor(parsedOffset)))
+    ? Math.min(50000, Math.max(0, Math.floor(parsedOffset)))
     : 0;
 
   return {
     category,
+    topicalCategory,
+    subcategory,
+    beneficiaryGroup,
     state,
     district,
     stateScope,
     includeNational,
     includeSources,
+    includeExpired: includeExpired || status !== 'active',
+    status,
+    verificationStatus,
     q: q || undefined,
     limit,
     offset,
@@ -209,12 +330,13 @@ export function formatSourceRecord(rawSource: SupabaseSourceRow | SupabaseSource
 }
 
 export function formatOpportunityRecord(row: SupabaseOpportunityRow): FormattedOpportunity {
+  const formattedSource = formatSourceRecord(row.sources);
   return {
     id: row.id,
     category: row.category,
-    title: row.title,
-    description: row.description ?? null,
-    department: row.department ?? null,
+    title: decodeHtmlEntities(row.title) || row.title,
+    description: row.description ? decodeHtmlEntities(row.description) : null,
+    department: row.department ? decodeHtmlEntities(row.department) : null,
     state_scope: row.state_scope ?? null,
     state: row.state ?? null,
     district: row.district ?? null,
@@ -227,11 +349,13 @@ export function formatOpportunityRecord(row: SupabaseOpportunityRow): FormattedO
     verification_status: row.verification_status ?? null,
     status: row.status ?? null,
     is_verified: isOpportunityVerified(row),
+    is_pending: isOpportunityPending(row),
     is_active: isOpportunityActive(row),
+    original_source_url: extractOriginalSourceUrl(row),
     last_verified_at: row.last_verified_at ?? null,
     created_at: row.created_at ?? null,
     updated_at: row.updated_at ?? null,
-    source: formatSourceRecord(row.sources),
+    source: formattedSource,
   };
 }
 

@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classifySupabaseError,
+  decodeHtmlEntities,
   formatOpportunityRecord,
   isOpportunityActive,
   isOpportunityVerified,
+  isUuid,
   isValidIdentifier,
   parseOpportunityQueryParams,
   sanitizeHttpUrl,
@@ -13,6 +15,14 @@ import {
   validateSupabaseProfileUpdate,
   type SupabaseOpportunityRow,
 } from './supabaseOpportunities.ts';
+
+test('isUuid strictly validates UUID v1-v5 format', () => {
+  assert.equal(isUuid('550e8400-e29b-41d4-a716-446655440000'), true);
+  assert.equal(isUuid('  550E8400-E29B-41D4-A716-446655440000  '), true);
+  assert.equal(isUuid('auto-pm-solar-scheme'), false);
+  assert.equal(isUuid('11111111-1111-1111-1111-11111111111'), false);
+  assert.equal(isUuid('not-a-uuid; DROP TABLE opportunities'), false);
+});
 
 test('sanitizeHttpUrl allows only http and https URLs', () => {
   assert.equal(sanitizeHttpUrl('https://scholarships.gov.in/'), 'https://scholarships.gov.in/');
@@ -46,12 +56,40 @@ test('parseOpportunityQueryParams normalizes filters and clamps pagination', () 
   assert.equal(filters.stateScope, undefined);
   assert.equal(filters.includeNational, true);
   assert.equal(filters.includeSources, true);
+  assert.equal(filters.verificationStatus, 'all');
   assert.equal(filters.q, 'post matric 2026');
   assert.equal(filters.limit, 100);
   assert.equal(filters.offset, 0);
+
+  assert.equal(
+    parseOpportunityQueryParams({ verification_status: 'verified' }).verificationStatus,
+    'verified',
+  );
+  assert.equal(
+    parseOpportunityQueryParams({ verification_status: 'pending' }).verificationStatus,
+    'pending',
+  );
+  assert.equal(
+    parseOpportunityQueryParams({ verificationStatus: 'auto-discovered' }).verificationStatus,
+    'pending',
+  );
+  assert.equal(parseOpportunityQueryParams({}).status, 'active');
+  assert.equal(parseOpportunityQueryParams({}).includeExpired, false);
+  assert.equal(parseOpportunityQueryParams({ include_expired: 'true' }).status, 'all');
+  assert.equal(parseOpportunityQueryParams({ include_expired: 'true' }).includeExpired, true);
+  assert.equal(parseOpportunityQueryParams({ status: 'expired' }).status, 'expired');
+  assert.equal(parseOpportunityQueryParams({ status: 'inactive' }).status, 'inactive');
 });
 
-test('formatOpportunityRecord never coerces unverified records to verified', () => {
+test('decodeHtmlEntities decodes numeric decimal, hex, and named RSS entities cleanly', () => {
+  assert.equal(
+    decodeHtmlEntities('Cabinet Approves J&#038;K Student Aid &amp; India&#8217;s Skill Mission &#x2014; Phase II'),
+    'Cabinet Approves J&K Student Aid & India’s Skill Mission — Phase II',
+  );
+  assert.equal(decodeHtmlEntities(null), '');
+});
+
+test('formatOpportunityRecord never coerces unverified records to verified and preserves original_source_url', () => {
   const unverifiedRow: SupabaseOpportunityRow = {
     id: 'opp-1',
     category: 'Agriculture',
@@ -61,7 +99,12 @@ test('formatOpportunityRecord never coerces unverified records to verified', () 
     state_scope: 'national',
     state: 'All India',
     district: null,
-    eligibility: { role: 'Farmer' },
+    eligibility: {
+      role: 'Farmer',
+      _sourceMeta: {
+        sourceUrl: 'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=12345',
+      },
+    },
     benefits: ['Subsidy'],
     application_url: 'javascript:alert(1)',
     application_deadline: null,
@@ -87,17 +130,25 @@ test('formatOpportunityRecord never coerces unverified records to verified', () 
 
   const formatted = formatOpportunityRecord(unverifiedRow);
   assert.equal(formatted.is_verified, false);
+  assert.equal(formatted.is_pending, true);
   assert.equal(formatted.verification_status, 'pending');
   assert.equal(formatted.application_url, null);
+  assert.equal(
+    formatted.original_source_url,
+    'https://pib.gov.in/PressReleaseIframePage.aspx?PRID=12345',
+  );
   assert.equal(formatted.source?.website_url, 'https://myscheme.gov.in/');
 
   const verifiedFormatted = formatOpportunityRecord({
     ...unverifiedRow,
+    title: 'J&#038;K Youth &amp; India&#8217;s Future Scheme',
     verification_status: 'Verified',
     application_url: 'https://pmkisan.gov.in',
   });
   assert.equal(verifiedFormatted.is_verified, true);
+  assert.equal(verifiedFormatted.is_pending, false);
   assert.equal(verifiedFormatted.application_url, 'https://pmkisan.gov.in/');
+  assert.equal(verifiedFormatted.title, 'J&K Youth & India’s Future Scheme');
 });
 
 test('validateSupabaseProfileUpdate validates against existing profiles columns only', () => {

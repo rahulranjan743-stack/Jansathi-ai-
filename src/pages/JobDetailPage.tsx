@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flag,
   AlertCircle,
+  Clock,
   Globe2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -150,8 +151,21 @@ export const JobDetailPage: React.FC = () => {
             <span aria-hidden="true">·</span>
             <span>{portal.level === 'Central' ? 'Central Government' : portal.state}</span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5" /> {portal.verificationLabel}
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                portal.verifiedSource
+                  ? 'text-[#21865B] dark:text-[#34D399]'
+                  : 'text-[#B45309] dark:text-[#FBBF24] bg-[#FEF3C7]/70 dark:bg-[#451A03]/50 border border-[#F59E0B]/40 px-2 py-0.5 rounded-[7px]'
+              }`}
+            >
+              {portal.verifiedSource ? (
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {portal.verificationLabel === 'Pending Verification'
+                ? 'Auto-discovered — Verification Pending'
+                : portal.verificationLabel}
             </span>
           </div>
 
@@ -159,22 +173,28 @@ export const JobDetailPage: React.FC = () => {
             {portal.title}
           </h1>
           <p className="mt-1.5 text-sm text-[#66758A] dark:text-[#AAB8C8]">{portal.department}</p>
-          {portal.sourceName && (
-            <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+          {(portal.sourceUrl || portal.sourceName || portal.applicationUrl !== '#') && (
+            <p className="mt-1.5 text-xs text-[#66758A] dark:text-[#AAB8C8]">
               Official Source:{' '}
-              {portal.sourceUrl ? (
+              {portal.sourceUrl || portal.applicationUrl !== '#' ? (
                 <a
-                  href={portal.sourceUrl}
+                  href={portal.sourceUrl || portal.applicationUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-semibold text-[#168C83] dark:text-[#2CB6A7] hover:underline"
+                  className="inline-flex items-center gap-1 font-semibold text-[#168C83] dark:text-[#2CB6A7] hover:underline break-all"
                 >
-                  {portal.sourceName}
+                  {portal.sourceName || portal.sourceUrl || portal.applicationUrl}
+                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                 </a>
               ) : (
                 <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">{portal.sourceName}</span>
               )}
             </p>
+          )}
+          {!portal.verifiedSource && (
+            <div className="mt-4 p-3.5 rounded-[10px] border border-[#F59E0B]/40 bg-[#FEF3C7]/40 dark:bg-[#451A03]/30 text-xs text-[#92400E] dark:text-[#FDE68A] leading-relaxed">
+              <strong>Auto-discovered — Verification Pending:</strong> Published automatically from an official government feed. Verify current services on the original official portal link above.
+            </div>
           )}
           <p className="mt-4 text-base text-[#243449] dark:text-[#CBD5E1] leading-relaxed">{portal.description}</p>
 
@@ -353,15 +373,55 @@ export const JobDetailPage: React.FC = () => {
           <span aria-hidden="true">·</span>
           <span>{job.level === 'Central' ? 'Central Recruitment' : `${job.state} Recruitment`}</span>
           <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5" /> {job.verificationLabel}
+          <span
+            className={`inline-flex items-center gap-1 font-medium ${
+              job.verifiedSource
+                ? 'text-[#21865B] dark:text-[#34D399]'
+                : 'text-[#B45309] dark:text-[#FBBF24] bg-[#FEF3C7]/70 dark:bg-[#451A03]/50 border border-[#F59E0B]/40 px-2 py-0.5 rounded-[7px]'
+            }`}
+          >
+            {job.verifiedSource ? (
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            {job.verificationLabel === 'Pending Verification'
+              ? 'Auto-discovered — Verification Pending'
+              : job.verificationLabel}
           </span>
+          {job.lastUpdated && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {job.verifiedSource ? 'Verified' : 'Discovered'} {job.lastUpdated}
+              </span>
+            </>
+          )}
         </div>
 
         <h1 className="mt-3 font-display text-2xl sm:text-3xl font-bold text-[#15345B] dark:text-[#F1F5F9] leading-tight">
           {job.title}
         </h1>
         <p className="mt-1.5 text-sm text-[#66758A] dark:text-[#AAB8C8]">{job.organization}</p>
+        {(job.sourceUrl || job.sourceName || job.officialNotificationUrl !== '#') && (
+          <p className="mt-1.5 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+            Official Source:{' '}
+            <a
+              href={job.sourceUrl || job.officialNotificationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-[#168C83] dark:text-[#2CB6A7] hover:underline break-all"
+            >
+              {job.sourceName || job.sourceUrl || job.officialNotificationUrl}
+              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+            </a>
+          </p>
+        )}
+        {!job.verifiedSource && (
+          <div className="mt-4 p-3.5 rounded-[10px] border border-[#F59E0B]/40 bg-[#FEF3C7]/40 dark:bg-[#451A03]/30 text-xs text-[#92400E] dark:text-[#FDE68A] leading-relaxed">
+            <strong>Auto-discovered — Verification Pending:</strong> This recruitment update was automatically published from an official government source feed. Confirm closing dates and vacancy details on the original official notice before applying.
+          </div>
+        )}
         <p className="mt-4 text-base text-[#243449] dark:text-[#CBD5E1] leading-relaxed">{job.description}</p>
 
         <div className="mt-6 pt-5 border-t border-[#E2E8F0] dark:border-[#26384F] flex flex-wrap items-center gap-3">

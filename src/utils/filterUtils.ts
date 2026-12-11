@@ -1,8 +1,11 @@
 import { GovJob, Scheme } from '../types';
+import { extractBeneficiaryGroups } from './agricultureCatalog';
 
 export interface SchemeFilterCriteria {
   query?: string;
   category?: string;
+  subcategory?: string;
+  beneficiaryGroup?: string;
   state?: string;
   level?: 'All' | 'Central' | 'State';
   ageGroup?: string;
@@ -36,12 +39,30 @@ export function filterSchemes(schemes: Scheme[], criteria: SchemeFilterCriteria)
 
   return schemes.filter((scheme) => {
     if (q) {
-      const haystack = `${scheme.title} ${scheme.shortTitle || ''} ${scheme.category} ${scheme.department} ${scheme.description} ${scheme.state} ${scheme.eligibilitySummary} ${scheme.benefits.join(' ')} ${scheme.sourceName || ''}`.toLowerCase();
+      const haystack = `${scheme.title} ${scheme.shortTitle || ''} ${scheme.category} ${scheme.subcategory || ''} ${scheme.department} ${scheme.description} ${scheme.state} ${scheme.eligibilitySummary} ${scheme.benefits.join(' ')} ${scheme.sourceName || ''}`.toLowerCase();
       if (!haystack.includes(q)) return false;
     }
 
     if (criteria.category && criteria.category !== 'All' && scheme.category !== criteria.category) {
       return false;
+    }
+
+    if (criteria.subcategory && criteria.subcategory !== 'All') {
+      if ((scheme.subcategory || '').toLowerCase() !== criteria.subcategory.toLowerCase()) {
+        return false;
+      }
+    }
+
+    if (criteria.beneficiaryGroup && criteria.beneficiaryGroup !== 'All') {
+      const groups =
+        scheme.beneficiaryGroups && scheme.beneficiaryGroups.length > 0
+          ? scheme.beneficiaryGroups
+          : extractBeneficiaryGroups(
+              `${scheme.title} ${scheme.description} ${scheme.eligibilitySummary} ${scheme.benefits.join(' ')}`,
+            );
+      if (!groups.some((g) => g.toLowerCase() === criteria.beneficiaryGroup!.toLowerCase())) {
+        return false;
+      }
     }
 
     if (criteria.level && criteria.level !== 'All' && scheme.level !== criteria.level) {

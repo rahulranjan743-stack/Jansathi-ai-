@@ -1,0 +1,223 @@
+{
+  "batchId": "batch-2026-12-11T12-02-09-b08e82",
+  "createdAt": "2026-12-11T12:02:09.299Z",
+  "phase": "agriculture_first",
+  "status": "staged_pending_review",
+  "targetCategories": [
+    "Agriculture"
+  ],
+  "sourcesAccessed": [
+    {
+      "sourceId": "ogd-data-gov-in",
+      "sourceName": "Open Government Data (OGD) Platform India — data.gov.in",
+      "url": "https://data.gov.in/",
+      "status": "skipped_policy",
+      "reason": "Requires free DATA_GOV_IN_API_KEY or manual GODL CSV/JSON dataset upload.",
+      "licenseOrTerms": "Government Open Data License - India (GODL); free reuse with attribution via registered DATA_GOV_IN_API_KEY or downloaded CSV/JSON.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "igod-directory",
+      "sourceName": "Integrated Government Online Directory (IGOD) — igod.gov.in",
+      "url": "https://igod.gov.in/",
+      "status": "inaccessible",
+      "httpStatus": 0,
+      "reason": "fetch failed",
+      "licenseOrTerms": "NIC Government of India Web Directory; attribution required.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "india-gov-portal",
+      "sourceName": "National Portal of India — india.gov.in",
+      "url": "https://www.india.gov.in/my-government/schemes",
+      "status": "inaccessible",
+      "httpStatus": 0,
+      "reason": "The operation was aborted due to timeout",
+      "licenseOrTerms": "National Portal of India Copyright Policy; accurate reproduction with attribution.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "pib-national-rss",
+      "sourceName": "Press Information Bureau (PIB) — National & Ministry RSS",
+      "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Reg=3",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "PIB Official Government Press Releases & Scheme Notifications; public factual attribution.",
+      "documentsInspected": 3,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "newsonair-gov-rss",
+      "sourceName": "Prasar Bharati / Akashvani News — Official Policy RSS",
+      "url": "https://www.newsonair.gov.in/rss-feeds/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "Prasar Bharati public broadcaster official policy feed.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "sfac-agri-fpo",
+      "sourceName": "Small Farmers' Agri-Business Consortium (SFAC) — Ministry of Agriculture",
+      "url": "https://sfacindia.com/sitemap.xml",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "SFAC (Dept of Agriculture & Farmers Welfare) public scheme pages, FPO & Venture Capital Assistance docs.",
+      "documentsInspected": 11,
+      "candidatesExtracted": 8
+    },
+    {
+      "sourceId": "ncdc-cooperative-schemes",
+      "sourceName": "National Cooperative Development Corporation (NCDC) — Ministry of Cooperation",
+      "url": "https://www.ncdc.in/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "NCDC statutory corporation under Ministry of Cooperation; public scheme circulars & PDF guidelines.",
+      "documentsInspected": 11,
+      "candidatesExtracted": 10
+    },
+    {
+      "sourceId": "nhb-horticulture",
+      "sourceName": "National Horticulture Board (NHB) — Ministry of Agriculture",
+      "url": "https://nhb.gov.in/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "NHB public horticulture scheme guidelines, cold storage & commercial horticulture norms.",
+      "documentsInspected": 11,
+      "candidatesExtracted": 10
+    },
+    {
+      "sourceId": "agrimachinery-smam",
+      "sourceName": "Sub-Mission on Agricultural Mechanization (SMAM) — agrimachinery.nic.in",
+      "url": "https://agrimachinery.nic.in/",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "Dept of Agriculture & Farmers Welfare official SMAM & FARMS guidelines and FAQs.",
+      "documentsInspected": 12,
+      "candidatesExtracted": 10
+    },
+    {
+      "sourceId": "agriwelfare-portal",
+      "sourceName": "Department of Agriculture & Farmers Welfare — agriwelfare.gov.in",
+      "url": "https://agriwelfare.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": 403,
+      "reason": "Returns HTTP 403 Forbidden to automated client requests.",
+      "licenseOrTerms": "Ministry of Agriculture & Farmers Welfare; WAF currently blocks automated requests (HTTP 403).",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "dahd-livestock",
+      "sourceName": "Dept of Animal Husbandry & Dairying (DAHD) — dahd.gov.in",
+      "url": "https://dahd.gov.in/schemes-programmes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "Ministry of Fisheries, Animal Husbandry & Dairying; robots.txt Allow: /.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "dof-fisheries",
+      "sourceName": "Department of Fisheries (DoF) — dof.gov.in",
+      "url": "https://dof.gov.in/schemes",
+      "status": "inaccessible",
+      "httpStatus": 200,
+      "reason": "No machine-readable scheme links found in static HTML (SPA/client-rendered portal).",
+      "licenseOrTerms": "Dept of Fisheries official portal; robots.txt Allow: /.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "dbt-bharat-directory",
+      "sourceName": "Direct Benefit Transfer (DBT) Mission — dbtbharat.gov.in",
+      "url": "https://dbtbharat.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": 200,
+      "reason": "Copyright Policy prohibits reproducing content partially or fully without due permission from DBT Mission, Cabinet Secretariat.",
+      "licenseOrTerms": "Copyright Policy requires due permission for content reproduction; Hyperlinking Policy allows outbound referral with attribution.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "kerala-agriculture-portal",
+      "sourceName": "Department of Agriculture Development & Farmers Welfare, Kerala",
+      "url": "https://keralaagriculture.gov.in/sitemap.rss",
+      "status": "collected",
+      "httpStatus": 200,
+      "licenseOrTerms": "Govt of Kerala Dept of Agriculture public schemes, circulars, and AS&WI notifications.",
+      "documentsInspected": 1,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "mahadbt-maharashtra",
+      "sourceName": "MahaDBT Portal — Government of Maharashtra",
+      "url": "https://mahadbt.maharashtra.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": null,
+      "reason": "Requires written permission or blocked by portal WAF.",
+      "licenseOrTerms": "MahaIT / Govt of Maharashtra; automated bulk querying prohibited without authorization.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "sevasindhu-karnataka",
+      "sourceName": "Seva Sindhu — Government of Karnataka",
+      "url": "https://sevasindhu.karnataka.gov.in/",
+      "status": "skipped_policy",
+      "httpStatus": null,
+      "reason": "Requires written permission or blocked by portal WAF.",
+      "licenseOrTerms": "e-District Karnataka; transactional APIs restricted to authorized CSC/state channels.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    },
+    {
+      "sourceId": "official-gov-guideline-pdfs",
+      "sourceName": "Official Ministry Scheme Guideline PDFs (.gov.in / .nic.in)",
+      "url": "https://agrimachinery.nic.in/Files/FAQFMDBT.pdf",
+      "status": "collected",
+      "httpStatus": 200,
+      "reason": "Document exceeded 2.5MB cap",
+      "licenseOrTerms": "Publicly hosted official ministry guidelines and scheme circulars.",
+      "documentsInspected": 4,
+      "candidatesExtracted": 3
+    },
+    {
+      "sourceId": "myscheme-prohibited",
+      "sourceName": "myScheme National Platform (Scraping Prohibited)",
+      "url": "https://www.myscheme.gov.in/",
+      "status": "prohibited",
+      "reason": "Scraping explicitly prohibited by Terms of Use (requires API Setu approval).",
+      "licenseOrTerms": "Terms of Use prohibit bots, scraper tools, or automated copying without written myScheme/NeGD authorization.",
+      "documentsInspected": 0,
+      "candidatesExtracted": 0
+    }
+  ],
+  "summary": {
+    "totalCandidates": 41,
+    "completeEvidenceCount": 12,
+    "incompleteEvidenceCount": 29,
+    "inaccessibleCount": 0,
+    "uniqueNewCount": 34,
+    "duplicateInCatalogCount": 0,
+    "duplicateInBatchCount": 7,
+    "subcategoryCounts": {
+      "Agricultural Infrastructure": 5,
+      "Farmer Producer Organizations (FPOs)": 12,
+      "Agriculture": 8,
+      "Horticulture": 6,
+      "Farm Machinery Subsidies": 10
+    },
+    "stateScopeCounts": {
+      "Central": 41
+    }
+  },
+  "approvedBy": null,
+  "approvedAt": null,
+  "importLog": null,
+  "rollbackLog": null
+}

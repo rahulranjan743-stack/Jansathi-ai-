@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, ArrowRight, CheckCircle2, ExternalLink } from 'lucide-react';
+import { Bookmark, ArrowRight, CheckCircle2, Clock, ExternalLink } from 'lucide-react';
 import { GovJob } from '../types';
 import { useApp } from '../context/AppContext';
 import { getDaysRemaining } from '../utils/filterUtils';
@@ -26,9 +26,21 @@ export const JobCard: React.FC<JobCardProps> = ({ job }) => {
             <span aria-hidden="true">·</span>
             <span>{job.level === 'Central' ? 'Central Govt' : job.state}</span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              {job.verificationLabel}
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                job.verifiedSource
+                  ? 'text-[#21865B] dark:text-[#34D399]'
+                  : 'text-[#B45309] dark:text-[#FBBF24] bg-[#FEF3C7]/70 dark:bg-[#451A03]/50 border border-[#F59E0B]/40 px-2 py-0.5 rounded-[7px]'
+              }`}
+            >
+              {job.verifiedSource ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              {job.verificationLabel === 'Pending Verification'
+                ? 'Auto-discovered — Verification Pending'
+                : job.verificationLabel}
             </span>
           </div>
 
@@ -71,6 +83,22 @@ export const JobCard: React.FC<JobCardProps> = ({ job }) => {
             <dt className="text-[#66758A] dark:text-[#AAB8C8]">Pay / Salary</dt>
             <dd className="text-[#66758A] dark:text-[#AAB8C8] mt-0.5">{job.salaryInfo}</dd>
           </div>
+          {(job.sourceUrl || job.officialNotificationUrl !== '#') && (
+            <div className="col-span-2">
+              <dt className="text-[#66758A] dark:text-[#AAB8C8]">Official Source</dt>
+              <dd className="mt-0.5">
+                <a
+                  href={job.sourceUrl || job.officialNotificationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[#168C83] dark:text-[#2CB6A7] font-medium hover:underline break-all"
+                >
+                  {job.sourceName || 'Official Recruitment Notice'}
+                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                </a>
+              </dd>
+            </div>
+          )}
         </dl>
       </div>
 

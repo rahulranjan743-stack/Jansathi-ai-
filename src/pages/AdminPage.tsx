@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -11,10 +11,28 @@ import {
   RefreshCw,
   Database,
   Rss,
+  SlidersHorizontal,
+  RotateCcw,
+  Save,
+  X,
+  FlaskConical,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { INDIAN_STATES, JOB_CATEGORIES, SCHEME_CATEGORIES } from '../data/constants';
+import {
+  fetchDiscoveryKeywordConfig,
+  resetDiscoveryKeywordConfigApi,
+  updateDiscoveryKeywordConfig,
+  evaluateKeywordMatchPreview,
+} from '../services/opportunitiesService';
+import {
+  createDefaultKeywordConfig,
+  type KeywordCategoryConfig,
+  type KeywordDiscoveryConfig,
+  type KeywordEvaluationResult,
+} from '../utils/discoveryKeywords';
 import { CommunityEvent, JobCategory, SchemeCategory } from '../types';
+import { CatalogAcquisitionPanel } from '../components/CatalogAcquisitionPanel';
 
 export const AdminPage: React.FC = () => {
   const {
@@ -22,6 +40,7 @@ export const AdminPage: React.FC = () => {
     firestoreSchemesCount,
     isFirestoreCatalogLive,
     isVerifiedFirebaseAdmin,
+    firebaseUser,
     serverFeed,
     autoSyncEnabled,
     setAutoSyncEnabled,
@@ -43,8 +62,164 @@ export const AdminPage: React.FC = () => {
     updateReportStatus,
   } = useApp();
 
-  const [section, setSection] = useState<'analytics' | 'schemes' | 'jobs' | 'community' | 'reports'>('analytics');
+  const [section, setSection] = useState<'analytics' | 'schemes' | 'catalog' | 'jobs' | 'community' | 'reports' | 'keywords'>('analytics');
   const [syncNotice, setSyncNotice] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  const [keywordConfig, setKeywordConfig] = useState<KeywordDiscoveryConfig>(() =>
+    createDefaultKeywordConfig(),
+  );
+  const [keywordsLoading, setKeywordsLoading] = useState(false);
+  const [keywordsSaving, setKeywordsSaving] = useState(false);
+  const [keywordNotice, setKeywordNotice] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [newKeywordDrafts, setNewKeywordDrafts] = useState<Record<string, string>>({});
+  const [newSynonymDrafts, setNewSynonymDrafts] = useState<Record<string, string>>({});
+  const [newGroupLabel, setNewGroupLabel] = useState('');
+  const [newGroupWeight, setNewGroupWeight] = useState('1.25');
+  const [newGroupTopical, setNewGroupTopical] = useState<SchemeCategory>('Education');
+  const [newGroupInitialKw, setNewGroupInitialKw] = useState('');
+
+  const [testTitle, setTestTitle] = useState(
+    'National Merit Scholarship and Stipend Scheme for Postgraduate Students',
+  );
+  const [testDesc, setTestDesc] = useState(
+    'Provides annual tuition reimbursement and monthly stipend for eligible students.',
+  );
+  const [testSourceContent, setTestSourceContent] = useState(
+    'Applications invited on the National Scholarship Portal (scholarships.gov.in).',
+  );
+  const [testEvalResult, setTestEvalResult] = useState<KeywordEvaluationResult | null>(null);
+  const [testEvalLoading, setTestEvalLoading] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setKeywordsLoading(true);
+    void fetchDiscoveryKeywordConfig(controller.signal)
+      .then((res) => {
+        if (res.config) setKeywordConfig(res.config);
+      })
+      .catch(() => {
+        // Fallback to defaults silently if server unavailable
+      })
+      .finally(() => setKeywordsLoading(false));
+    return () => controller.abort();
+  }, []);
+
+  const updateGroupField = (
+    groupId: string,
+    updater: (grp: KeywordCategoryConfig) => KeywordCategoryConfig,
+  ) => {
+    setKeywordConfig((prev) => ({
+      ...prev,
+      groups: prev.groups.map((grp) => (grp.id === groupId ? updater(grp) : grp)),
+    }));
+  };
+
+  const handleAddTerm = (groupId: string, kind: 'keywords' | 'synonyms') => {
+    const raw = (kind === 'keywords' ? newKeywordDrafts[groupId] : newSynonymDrafts[groupId]) || '';
+    const cleaned = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (cleaned.length < 2) return;
+    updateGroupField(groupId, (grp) => {
+      if (grp[kind].includes(cleaned)) return grp;
+      return {
+        ...grp,
+        [kind]: [...grp[kind], cleaned],
+      };
+    });
+    if (kind === 'keywords') {
+      setNewKeywordDrafts((prev) => ({ ...prev, [groupId]: '' }));
+    } else {
+      setNewSynonymDrafts((prev) => ({ ...prev, [groupId]: '' }));
+    }
+  };
+
+  const handleRemoveTerm = (groupId: string, kind: 'keywords' | 'synonyms', term: string) => {
+    updateGroupField(groupId, (grp) => ({
+      ...grp,
+      [kind]: grp[kind].filter((t) => t !== term),
+    }));
+  };
+
+  const handleSaveKeywords = async (triggerSyncAfter: boolean) => {
+    setKeywordNotice(null);
+    setKeywordsSaving(true);
+    try {
+      const firebaseIdToken = firebaseUser ? await firebaseUser.getIdToken() : undefined;
+      const saved = await updateDiscoveryKeywordConfig(keywordConfig, { firebaseIdToken });
+      setKeywordConfig(saved.config);
+
+      if (triggerSyncAfter) {
+        const syncRes = await syncGovtSchemesNow({ publishToFirestore: false });
+        if (syncRes.ok) {
+          setKeywordNotice({
+            type: 'success',
+            message: `Saved keyword rules (v${saved.config.version}) and re-synced official feeds (${syncRes.discoveredCount} new pending announcement(s)).`,
+          });
+        } else {
+          setKeywordNotice({
+            type: 'info',
+            message: `Saved keyword rules (v${saved.config.version}), but immediate feed sync reported: ${syncRes.error || 'unavailable'}.`,
+          });
+        }
+      } else {
+        setKeywordNotice({
+          type: 'success',
+          message: `Saved configurable keyword categories (version ${saved.config.version}). Keyword matches always publish with verification pending.`,
+        });
+      }
+    } catch (err) {
+      setKeywordNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to save keyword configuration.',
+      });
+    } finally {
+      setKeywordsSaving(false);
+    }
+  };
+
+  const handleResetKeywords = async () => {
+    setKeywordNotice(null);
+    setKeywordsSaving(true);
+    try {
+      const firebaseIdToken = firebaseUser ? await firebaseUser.getIdToken() : undefined;
+      const res = await resetDiscoveryKeywordConfigApi({ firebaseIdToken });
+      setKeywordConfig(res.config);
+      setKeywordNotice({
+        type: 'info',
+        message: `Reset keyword categories to default Education, Training, Employment, Financial Assistance, and Social Welfare groups (v${res.config.version}).`,
+      });
+    } catch (err) {
+      setKeywordNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to reset keyword configuration.',
+      });
+    } finally {
+      setKeywordsSaving(false);
+    }
+  };
+
+  const handleRunKeywordPreview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTestEvalLoading(true);
+    try {
+      const result = await evaluateKeywordMatchPreview({
+        title: testTitle,
+        description: testDesc,
+        sourceContent: testSourceContent,
+        config: keywordConfig,
+      });
+      setTestEvalResult(result);
+    } catch (err) {
+      setKeywordNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Keyword evaluation preview failed.',
+      });
+    } finally {
+      setTestEvalLoading(false);
+    }
+  };
 
   const [sTitle, setSTitle] = useState('');
   const [sCategory, setSCategory] = useState<SchemeCategory>('Healthcare');
@@ -139,6 +314,8 @@ export const AdminPage: React.FC = () => {
         {[
           { id: 'analytics', label: 'Analytics & Activity' },
           { id: 'schemes', label: `Manage Schemes (${schemes.length})` },
+          { id: 'catalog', label: 'Historical Catalog' },
+          { id: 'keywords', label: `Keywords & Priorities (${keywordConfig.groups.length})` },
           { id: 'jobs', label: `Manage Jobs (${jobs.length})` },
           { id: 'community', label: `Community (${communityEvents.length})` },
           { id: 'reports', label: `Reported Info (${reports.length})` },
@@ -159,6 +336,8 @@ export const AdminPage: React.FC = () => {
           </button>
         ))}
       </div>
+
+      {section === 'catalog' && <CatalogAcquisitionPanel />}
 
       {section === 'analytics' && (
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -255,7 +434,7 @@ export const AdminPage: React.FC = () => {
                   Automatic Government Portal Sync
                 </h2>
                 <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
-                  Automatically polls verified free official government feeds (PIB RSS, NewsOnAir, and authorized portal connectors) on a 6–12 hour cadence, checks duplicates/expiries against Supabase, and queues new findings as pending verification.
+                  Automatically polls free official Indian government RSS feeds (PIB RSS, NewsOnAir, and authorized portal connectors) every 6–12 hours, rejects duplicates/invalid links/expired deadlines, and auto-publishes relevant findings immediately with an &ldquo;Auto-discovered — Verification Pending&rdquo; badge until independently verified.
                 </p>
               </div>
 
@@ -299,7 +478,7 @@ export const AdminPage: React.FC = () => {
                     } else {
                       setSyncNotice({
                         type: 'success',
-                        message: `Discovered ${res.discoveredCount} new official announcement(s) queued as pending verification.`,
+                        message: `Discovered ${res.discoveredCount} new official announcement(s) auto-published as "Auto-discovered — Verification Pending".`,
                       });
                     }
                   }}
@@ -846,6 +1025,525 @@ export const AdminPage: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {section === 'keywords' && (
+        <div className="mt-6 space-y-6">
+          <section className="js-card p-6 border-l-4 border-l-[#356AC3] space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-[#356AC3] dark:text-[#60A5FA]">
+                    <SlidersHorizontal className="w-4 h-4" />
+                    Discovery Keyword &amp; Priority Engine (v{keywordConfig.version})
+                  </span>
+                  <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                  <span className="text-[#B45309] dark:text-[#FBBF24]">
+                    Keyword matches NEVER auto-verify schemes (Always Pending Review)
+                  </span>
+                </div>
+                <h2 className="mt-1.5 font-display text-lg font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                  Configurable Keyword Categories &amp; Relevance Weights
+                </h2>
+                <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+                  Manage keyword phrases and synonyms matched across official RSS titles, descriptions, and .gov.in/.nic.in announcement pages. Higher priority weights rank scholarships, fellowships, training programs, and financial assistance above general announcements.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={keywordsSaving || keywordsLoading}
+                  onClick={() => void handleResetKeywords()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-white dark:bg-[#19283B] text-xs font-semibold text-[#243449] dark:text-[#F1F5F9] hover:border-[#168C83] disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Defaults
+                </button>
+                <button
+                  type="button"
+                  disabled={keywordsSaving || keywordsLoading}
+                  onClick={() => void handleSaveKeywords(false)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#15345B] hover:bg-[#204A78] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {keywordsSaving ? 'Saving…' : 'Save Configuration'}
+                </button>
+                <button
+                  type="button"
+                  disabled={keywordsSaving || keywordsLoading || isSyncingFeed}
+                  onClick={() => void handleSaveKeywords(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#168C83] hover:bg-[#12776f] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFeed ? 'animate-spin' : ''}`} />
+                  Save &amp; Re-Sync Feeds
+                </button>
+              </div>
+            </div>
+
+            {!isVerifiedFirebaseAdmin && (
+              <div className="p-3 rounded-[10px] bg-[#F29D38]/10 border border-[#F29D38]/30 text-xs text-[#92400E] dark:text-[#FCD34D]">
+                You can inspect and test keyword configurations below, while saving global discovery rules requires signing in as verified admin (<span className="font-mono">rahunlsingh743@gmail.com</span>).
+              </div>
+            )}
+
+            {keywordNotice && (
+              <div
+                role="status"
+                className={`p-3 rounded-[10px] text-xs font-medium ${
+                  keywordNotice.type === 'error'
+                    ? 'bg-[#D94B4B]/10 text-[#B42318] dark:text-[#FCA5A5] border border-[#D94B4B]/30'
+                    : keywordNotice.type === 'success'
+                      ? 'bg-[#21865B]/10 text-[#166534] dark:text-[#6EE7B7] border border-[#21865B]/30'
+                      : 'bg-[#356AC3]/10 text-[#1D4ED8] dark:text-[#93C5FD] border border-[#356AC3]/30'
+                }`}
+              >
+                {keywordNotice.message}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E2E8F0] dark:border-[#26384F] text-xs">
+              <div>
+                <label htmlFor="kw-min-score" className="block font-semibold text-[#15345B] dark:text-[#F1F5F9] mb-1">
+                  Minimum Relevance Score Threshold ({keywordConfig.minRelevanceScore})
+                </label>
+                <input
+                  id="kw-min-score"
+                  type="range"
+                  min={6}
+                  max={40}
+                  step={1}
+                  value={keywordConfig.minRelevanceScore}
+                  onChange={(e) =>
+                    setKeywordConfig((prev) => ({
+                      ...prev,
+                      minRelevanceScore: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full accent-[#168C83]"
+                />
+                <p className="mt-0.5 text-[11px] text-[#66758A] dark:text-[#AAB8C8]">
+                  Higher thresholds reduce generic announcements; lower thresholds capture broader mentions.
+                </p>
+              </div>
+              <div className="flex flex-col justify-center text-[11px] text-[#66758A] dark:text-[#AAB8C8]">
+                <p>
+                  <strong className="text-[#15345B] dark:text-[#F1F5F9]">Generic Single-Word Noise Filter: </strong>
+                  {keywordConfig.genericBlocklist.slice(0, 10).join(', ')}…
+                </p>
+                <p className="mt-1">
+                  Bare generic words never qualify on their own without multi-word phrases or domain-specific terms.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Keyword Category Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {keywordConfig.groups.map((grp) => {
+              const isCoreGroup = ['education', 'training', 'employment', 'financial_assistance', 'social_welfare'].includes(grp.id);
+              return (
+                <article key={grp.id} className="js-card p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9]">
+                          {grp.label}
+                        </h3>
+                        <span className="text-[11px] font-mono text-[#168C83] dark:text-[#2CB6A7] font-semibold">
+                          Weight {grp.priorityWeight.toFixed(2)}x
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+                        {grp.description}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#243449] dark:text-[#E2E8F0] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={grp.enabled}
+                          onChange={(e) =>
+                            updateGroupField(grp.id, (cur) => ({ ...cur, enabled: e.target.checked }))
+                          }
+                          className="rounded border-[#E2E8F0] accent-[#168C83]"
+                        />
+                        Enabled
+                      </label>
+                      {!isCoreGroup && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setKeywordConfig((prev) => ({
+                              ...prev,
+                              groups: prev.groups.filter((g) => g.id !== grp.id),
+                            }))
+                          }
+                          aria-label={`Delete keyword category ${grp.label}`}
+                          className="p-1 text-[#94A3B8] hover:text-[#D94B4B] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                        Priority Weight (0.5–3.0)
+                      </label>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={3.0}
+                        step={0.05}
+                        value={grp.priorityWeight}
+                        onChange={(e) =>
+                          updateGroupField(grp.id, (cur) => ({
+                            ...cur,
+                            priorityWeight: Math.max(0.5, Math.min(3.0, Number(e.target.value) || 1)),
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] font-mono text-[#15345B] dark:text-[#F1F5F9]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                        Record Type
+                      </label>
+                      <select
+                        value={grp.opportunityCategory}
+                        onChange={(e) =>
+                          updateGroupField(grp.id, (cur) => ({
+                            ...cur,
+                            opportunityCategory: e.target.value === 'job' ? 'job' : 'scheme',
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#15345B] dark:text-[#F1F5F9]"
+                      >
+                        <option value="scheme">Scheme</option>
+                        <option value="job">Job / Recruitment</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                        Topical Category
+                      </label>
+                      <select
+                        value={grp.topicalCategory}
+                        onChange={(e) =>
+                          updateGroupField(grp.id, (cur) => ({
+                            ...cur,
+                            topicalCategory: e.target.value as SchemeCategory,
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#15345B] dark:text-[#F1F5F9]"
+                      >
+                        {SCHEME_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Primary Keywords */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[#15345B] dark:text-[#F1F5F9]">
+                      Primary Keywords ({grp.keywords.length})
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {grp.keywords.map((kw) => (
+                        <span
+                          key={kw}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[11px] font-medium text-[#15345B] dark:text-[#E2E8F0]"
+                        >
+                          {kw}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTerm(grp.id, 'keywords', kw)}
+                            aria-label={`Remove keyword ${kw}`}
+                            className="text-[#94A3B8] hover:text-[#D94B4B] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newKeywordDrafts[grp.id] || ''}
+                        onChange={(e) =>
+                          setNewKeywordDrafts((prev) => ({ ...prev, [grp.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddTerm(grp.id, 'keywords');
+                          }
+                        }}
+                        placeholder={`Add ${grp.label.toLowerCase()} keyword phrase…`}
+                        aria-label={`Add primary keyword for ${grp.label}`}
+                        className="flex-1 px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-xs text-[#243449] dark:text-[#F1F5F9]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddTerm(grp.id, 'keywords')}
+                        className="px-3 py-1.5 rounded-[8px] bg-[#168C83] hover:bg-[#12776f] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Synonyms & Related Phrases */}
+                  <div className="space-y-2 pt-2 border-t border-[#E2E8F0] dark:border-[#26384F]">
+                    <p className="text-xs font-semibold text-[#66758A] dark:text-[#AAB8C8]">
+                      Synonyms &amp; Related Phrases ({grp.synonyms.length})
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {grp.synonyms.map((syn) => (
+                        <span
+                          key={syn}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border border-[#E2E8F0] dark:border-[#26384F] bg-white dark:bg-[#19283B] text-[11px] text-[#66758A] dark:text-[#CBD5E1]"
+                        >
+                          {syn}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTerm(grp.id, 'synonyms', syn)}
+                            aria-label={`Remove synonym ${syn}`}
+                            className="text-[#94A3B8] hover:text-[#D94B4B] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newSynonymDrafts[grp.id] || ''}
+                        onChange={(e) =>
+                          setNewSynonymDrafts((prev) => ({ ...prev, [grp.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddTerm(grp.id, 'synonyms');
+                          }
+                        }}
+                        placeholder="Add synonym or scheme phrase…"
+                        aria-label={`Add synonym for ${grp.label}`}
+                        className="flex-1 px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-xs text-[#243449] dark:text-[#F1F5F9]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddTerm(grp.id, 'synonyms')}
+                        className="px-3 py-1.5 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-white dark:bg-[#19283B] hover:border-[#168C83] text-xs font-semibold text-[#15345B] dark:text-[#F1F5F9] cursor-pointer"
+                      >
+                        Add Synonym
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Add Custom Category */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const label = newGroupLabel.trim();
+              const initialTerms = newGroupInitialKw
+                .split(',')
+                .map((s) => s.trim().toLowerCase())
+                .filter((s) => s.length >= 2);
+              if (label.length < 2 || initialTerms.length === 0) return;
+              const id = label
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .slice(0, 48);
+              if (!id || keywordConfig.groups.some((g) => g.id === id)) return;
+              setKeywordConfig((prev) => ({
+                ...prev,
+                groups: [
+                  ...prev.groups,
+                  {
+                    id,
+                    label,
+                    description: `Custom keyword category for ${label}.`,
+                    enabled: true,
+                    priorityWeight: Math.max(0.5, Math.min(3.0, Number(newGroupWeight) || 1.2)),
+                    opportunityCategory: 'scheme',
+                    topicalCategory: newGroupTopical,
+                    keywords: initialTerms,
+                    synonyms: [],
+                  },
+                ],
+              }));
+              setNewGroupLabel('');
+              setNewGroupInitialKw('');
+            }}
+            className="js-card p-5 space-y-3"
+          >
+            <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9]">
+              Add Custom Keyword Category
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+              <input
+                type="text"
+                required
+                value={newGroupLabel}
+                onChange={(e) => setNewGroupLabel(e.target.value)}
+                placeholder="Category Label (e.g., Rural Grants)"
+                aria-label="Custom category label"
+                className="px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+              />
+              <select
+                aria-label="Custom topical category"
+                value={newGroupTopical}
+                onChange={(e) => setNewGroupTopical(e.target.value as SchemeCategory)}
+                className="px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+              >
+                {SCHEME_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={0.5}
+                max={3.0}
+                step={0.05}
+                value={newGroupWeight}
+                onChange={(e) => setNewGroupWeight(e.target.value)}
+                aria-label="Custom category priority weight"
+                className="px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] font-mono text-[#243449] dark:text-[#F1F5F9]"
+              />
+              <input
+                type="text"
+                required
+                value={newGroupInitialKw}
+                onChange={(e) => setNewGroupInitialKw(e.target.value)}
+                placeholder="Comma-separated keywords"
+                aria-label="Initial keywords"
+                className="px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#F29D38] hover:bg-[#e38d27] text-[#15345B] text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Add Category
+            </button>
+          </form>
+
+          {/* Live Keyword Scoring & Prioritization Tester */}
+          <form onSubmit={(e) => void handleRunKeywordPreview(e)} className="js-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9] flex items-center gap-2">
+                  <FlaskConical className="w-4 h-4 text-[#168C83]" />
+                  Live Announcement Keyword &amp; Priority Scorer
+                </h3>
+                <p className="text-xs text-[#66758A] dark:text-[#AAB8C8]">
+                  Test how your current keyword weights classify and prioritize an official press release or portal page.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={testEvalLoading}
+                className="px-4 py-2 rounded-[10px] bg-[#168C83] hover:bg-[#12776f] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {testEvalLoading ? 'Evaluating…' : 'Test Matching & Priority'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label htmlFor="kw-test-title" className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                  Announcement Title
+                </label>
+                <input
+                  id="kw-test-title"
+                  type="text"
+                  value={testTitle}
+                  onChange={(e) => setTestTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+                />
+              </div>
+              <div>
+                <label htmlFor="kw-test-desc" className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                  Description / Summary
+                </label>
+                <input
+                  id="kw-test-desc"
+                  type="text"
+                  value={testDesc}
+                  onChange={(e) => setTestDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label htmlFor="kw-test-source" className="block font-semibold text-[#66758A] dark:text-[#AAB8C8] mb-1">
+                  Official Source Content Excerpt (.gov.in / .nic.in page)
+                </label>
+                <textarea
+                  id="kw-test-source"
+                  rows={2}
+                  value={testSourceContent}
+                  onChange={(e) => setTestSourceContent(e.target.value)}
+                  className="w-full px-3 py-2 rounded-[8px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-[#243449] dark:text-[#F1F5F9]"
+                />
+              </div>
+            </div>
+
+            {testEvalResult && (
+              <div className="p-4 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                  <span>
+                    Matched:{' '}
+                    <strong className={testEvalResult.matched ? 'text-[#21865B]' : 'text-[#D94B4B]'}>
+                      {testEvalResult.matched ? 'YES' : 'NO'}
+                    </strong>
+                  </span>
+                  <span>
+                    Relevance: <strong className="text-[#15345B] dark:text-[#F1F5F9]">{testEvalResult.relevanceScore}</strong>
+                  </span>
+                  <span>
+                    Priority Score: <strong className="text-[#356AC3] dark:text-[#60A5FA]">{testEvalResult.priorityScore}</strong>
+                  </span>
+                  <span>
+                    Priority Tier: <strong className="uppercase text-[#168C83] dark:text-[#2CB6A7]">{testEvalResult.priorityTier}</strong>
+                  </span>
+                  <span className="text-[#B45309] dark:text-[#FBBF24] font-sans font-semibold">
+                    Verification Status: Always Pending (Never Auto-Verified)
+                  </span>
+                </div>
+                <p className="text-[#243449] dark:text-[#CBD5E1]">
+                  <strong>Recommended Classification:</strong> {testEvalResult.recommendedCategory} · {testEvalResult.recommendedTopicalCategory}
+                </p>
+                {testEvalResult.matchedGroupLabels.length > 0 && (
+                  <p className="text-[#243449] dark:text-[#CBD5E1]">
+                    <strong>Matched Groups:</strong> {testEvalResult.matchedGroupLabels.join(', ')}
+                  </p>
+                )}
+                {testEvalResult.matchedKeywords.length > 0 && (
+                  <p className="text-[#66758A] dark:text-[#AAB8C8]">
+                    <strong>Matched Keywords &amp; Phrases:</strong> {testEvalResult.matchedKeywords.join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
+          </form>
         </div>
       )}
 

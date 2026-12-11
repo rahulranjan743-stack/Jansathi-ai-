@@ -67,7 +67,18 @@ export function sanitizeSchemeCategory(raw?: string): SchemeCategory {
   const lower = raw.toLowerCase();
   if (lower.includes('health') || lower.includes('medical') || lower.includes('ayushman')) return 'Healthcare';
   if (lower.includes('edu') || lower.includes('scholar') || lower.includes('student')) return 'Education';
-  if (lower.includes('agri') || lower.includes('farm') || lower.includes('kisan')) return 'Agriculture';
+  if (
+    lower.includes('agri') ||
+    lower.includes('farm') ||
+    lower.includes('kisan') ||
+    /\bmsp\b/.test(lower) ||
+    lower.includes('copra') ||
+    lower.includes('crop') ||
+    lower.includes('kharif') ||
+    lower.includes('rabi')
+  ) {
+    return 'Agriculture';
+  }
   if (lower.includes('hous') || lower.includes('awas')) return 'Housing';
   if (lower.includes('women') || lower.includes('child') || lower.includes('matri') || lower.includes('ladli')) {
     return 'Women and Child Development';
@@ -77,7 +88,7 @@ export function sanitizeSchemeCategory(raw?: string): SchemeCategory {
     return 'Business';
   }
   if (lower.includes('pension') || lower.includes('senior') || lower.includes('atal')) return 'Pension';
-  if (lower.includes('skill') || lower.includes('kaushal') || lower.includes('iti')) return 'Skill Development';
+  if (lower.includes('skill') || lower.includes('kaushal') || /\biti\b/.test(lower)) return 'Skill Development';
   return 'Financial Assistance';
 }
 
@@ -139,14 +150,27 @@ export function normalizeSchemeForFirestore(
     : 'https://www.myscheme.gov.in';
 
   const officialSource = isOfficialGovUrl(safeUrl);
-  const explicitPending = input.verificationLabel === 'Pending Verification';
-  const verifiedSource = explicitPending ? false : Boolean(input.verifiedSource ?? officialSource);
-  const isDemoSample = explicitPending ? false : (input.isDemoSample ?? !verifiedSource);
+  const explicitAutoPending =
+    input.verificationLabel === 'Auto-discovered — Verification Pending' ||
+    input.verificationLabel === 'Pending Verification';
+  const verifiedSource = explicitAutoPending ? false : Boolean(input.verifiedSource ?? officialSource);
+  const isDemoSample = explicitAutoPending ? false : (input.isDemoSample ?? !verifiedSource);
 
-  const allowedStatus =
-    input.applicationStatus === 'Closing Soon' || input.applicationStatus === 'Upcoming'
+  const allowedStatus: Scheme['applicationStatus'] =
+    input.applicationStatus === 'Closing Soon' ||
+    input.applicationStatus === 'Upcoming' ||
+    input.applicationStatus === 'Expired' ||
+    input.applicationStatus === 'Inactive'
       ? input.applicationStatus
       : 'Open';
+
+  const lifecycleStatus: Scheme['lifecycleStatus'] =
+    input.lifecycleStatus ||
+    (allowedStatus === 'Expired'
+      ? 'expired'
+      : allowedStatus === 'Inactive'
+        ? 'inactive'
+        : 'active');
 
   const rules = input.eligibilityRules || {};
   const minAge =
@@ -206,17 +230,24 @@ export function normalizeSchemeForFirestore(
     faqs: clampFaqs(input.faqs),
     deadline: String(input.deadline || 'Ongoing').trim().slice(0, SCHEME_LIMITS.deadlineMax) || 'Ongoing',
     applicationStatus: allowedStatus,
+    lifecycleStatus,
     officialWebsite: safeUrl,
     isDemoSample,
-    verificationLabel: explicitPending
-      ? 'Pending Verification'
+    verificationLabel: explicitAutoPending
+      ? 'Auto-discovered — Verification Pending'
       : verifiedSource
         ? 'Verified Official Portal'
         : 'Demonstration Sample',
     verifiedSource,
-    isPublished: options?.isPublished ?? input.isPublished ?? (explicitPending ? false : true),
+    isPublished: options?.isPublished ?? input.isPublished ?? true,
     ...(options?.sourceFeed || input.sourceFeed
       ? { sourceFeed: String(options?.sourceFeed ?? input.sourceFeed).trim().slice(0, SCHEME_LIMITS.sourceFeedMax) }
+      : {}),
+    ...(input.sourceName?.trim()
+      ? { sourceName: input.sourceName.trim().slice(0, SCHEME_LIMITS.sourceFeedMax) }
+      : {}),
+    ...(input.sourceUrl && /^https?:\/\//i.test(input.sourceUrl.trim())
+      ? { sourceUrl: input.sourceUrl.trim().slice(0, SCHEME_LIMITS.urlMax) }
       : {}),
     ...(options?.discoveredAt || input.discoveredAt
       ? { discoveredAt: String(options?.discoveredAt ?? input.discoveredAt).trim().slice(0, SCHEME_LIMITS.dateMax) }
@@ -254,15 +285,45 @@ export function deduplicateSchemes(candidates: Scheme[], existing: Scheme[]): Sc
 }
 
 function decodeXmlEntities(raw: string): string {
+  const named: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    rsquo: '’',
+    lsquo: '‘',
+    rdquo: '”',
+    ldquo: '“',
+    ndash: '–',
+    mdash: '—',
+  };
   return raw
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
+    .replace(/&#(\d{1,6});/g, (_full, codeStr: string) => {
+      const code = Number(codeStr);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (_full, hexStr: string) => {
+      const code = Number.parseInt(hexStr, 16);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name: string) => {
+      const replacement = named[name.toLowerCase()];
+      return replacement !== undefined ? replacement : full;
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -353,13 +414,15 @@ export function rssHeadlineToScheme(headline: SchemeFeedHeadline): Scheme {
       deadline: 'Ongoing',
       applicationStatus: 'Open',
       officialWebsite: headline.link,
+      sourceName: headline.feedName || 'Press Information Bureau (Government of India)',
+      sourceUrl: headline.link,
       verifiedSource: false,
-      verificationLabel: 'Pending Verification',
+      verificationLabel: 'Auto-discovered — Verification Pending',
       isDemoSample: false,
       lastUpdated: today,
     },
     {
-      isPublished: false,
+      isPublished: true,
       sourceFeed: `${headline.feedName} RSS`,
       discoveredAt: today,
     },

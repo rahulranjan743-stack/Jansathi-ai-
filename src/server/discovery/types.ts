@@ -15,6 +15,7 @@ export interface DiscoverySourceDefinition {
 export interface RawDiscoveredItem {
   title: string;
   description: string;
+  sourceContent?: string;
   link: string;
   sourceUrl: string;
   publicationDateRaw: string | null;
@@ -37,6 +38,8 @@ export interface SourceFetchResult {
 export interface ExistingOpportunityFingerprint {
   id: string;
   title: string;
+  description?: string | null;
+  department?: string | null;
   category: string;
   status: string | null;
   verification_status: string | null;
@@ -54,6 +57,7 @@ export interface RejectedDiscoveryRecord {
 }
 
 export interface ProcessedOpportunityCandidate {
+  id: string;
   category: 'scheme' | 'job';
   isEmploymentPortal: boolean;
   title: string;
@@ -64,6 +68,7 @@ export interface ProcessedOpportunityCandidate {
   eligibility: Record<string, unknown>;
   benefits: Record<string, unknown>;
   applicationUrl: string;
+  sourceUrl: string;
   canonicalApplicationUrl: string;
   canonicalSourceUrl: string;
   applicationDeadline: string | null;
@@ -74,6 +79,16 @@ export interface ProcessedOpportunityCandidate {
   sourceName: string;
   sourceWebsiteUrl: string;
   sourceType: DiscoverySourceType;
+  matchedKeywordGroups?: string[];
+  matchedKeywords?: string[];
+  relevanceScore?: number;
+  priorityScore?: number;
+  priorityTier?: 'high' | 'medium' | 'standard';
+}
+
+export interface PendingOpportunityUpdate {
+  existingId: string;
+  candidate: ProcessedOpportunityCandidate;
 }
 
 export interface ExpiredOpportunityUpdate {
@@ -84,6 +99,7 @@ export interface ExpiredOpportunityUpdate {
 
 export interface DiscoveryProcessOutput {
   candidates: ProcessedOpportunityCandidate[];
+  pendingUpdates: PendingOpportunityUpdate[];
   expiredUpdates: ExpiredOpportunityUpdate[];
   duplicatesSkipped: number;
   rejected: RejectedDiscoveryRecord[];
@@ -93,6 +109,7 @@ export type SupabaseWriteMode = 'curator_jwt' | 'curator_env' | 'service_role' |
 
 export interface DiscoverySyncReport {
   sourcesIntegrated: string[];
+  sourcesDisabledOptional?: string[];
   sourcesSucceeded: string[];
   sourcesFailed: Array<{ id: string; name: string; reason: string }>;
   rawItemsFetched: number;
@@ -104,6 +121,9 @@ export interface DiscoverySyncReport {
   duplicatesSkippedCount: number;
   rejectedCount: number;
   pendingVerificationCount: number;
+  prioritizedCount?: number;
+  matchedGroupCounts?: Record<string, number>;
+  keywordConfigVersion?: number;
   writeMode: SupabaseWriteMode;
   writeBlockedReason: string | null;
   paidServiceRequired: false;

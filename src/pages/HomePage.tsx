@@ -69,8 +69,9 @@ export const HomePage: React.FC = () => {
 
   const closingSoonSchemes = schemes
     .filter((s) => {
+      if (s.applicationStatus === 'Expired' || s.applicationStatus === 'Inactive') return false;
       const days = getDaysRemaining(s.deadline);
-      return s.applicationStatus === 'Closing Soon' || (days !== null && days <= 40);
+      return s.applicationStatus === 'Closing Soon' || (days !== null && days >= 0 && days <= 40);
     })
     .slice(0, 3);
 

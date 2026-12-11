@@ -90,7 +90,7 @@ test('deduplicateSchemes filters duplicate IDs and normalized titles', () => {
   assert.equal(result[0].id, 'pm-vishwakarma-yojana');
 });
 
-test('parseGovRssItems extracts scheme-relevant headlines and keeps them Pending Verification', () => {
+test('parseGovRssItems extracts scheme-relevant headlines and auto-publishes with Auto-discovered — Verification Pending label', () => {
   const rss = `<?xml version="1.0" encoding="UTF-8" ?>
   <rss version="2.0"><channel>
     <item>
@@ -115,7 +115,9 @@ test('parseGovRssItems extracts scheme-relevant headlines and keeps them Pending
 
   const scheme = rssHeadlineToScheme(items[0]);
   assert.equal(scheme.verifiedSource, false);
-  assert.equal(scheme.verificationLabel, 'Pending Verification');
-  assert.equal(scheme.isPublished, false);
+  assert.equal(scheme.verificationLabel, 'Auto-discovered — Verification Pending');
+  assert.equal(scheme.isPublished, true);
+  assert.equal(scheme.sourceName, 'PIB English Releases');
+  assert.equal(scheme.sourceUrl, 'https://pib.gov.in/PressReleasePage.aspx?PRID=2071001');
   assert.equal(scheme.category, 'Education');
 });

@@ -7,6 +7,7 @@ import {
   Database,
   AlertCircle,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Bookmark,
   Globe2,
@@ -36,6 +37,7 @@ export const JobsPage: React.FC = () => {
   const [level, setLevel] = useState<'All' | 'Central' | 'State'>('All');
   const [qualification, setQualification] = useState('All');
   const [sortBy, setSortBy] = useState<'closingSoon' | 'vacancies' | 'latest'>('closingSoon');
+  const [verificationFilter, setVerificationFilter] = useState<'all' | 'verified' | 'pending'>('all');
 
   const [portals, setPortals] = useState<EmploymentPortal[]>([]);
   const [vacancies, setVacancies] = useState<GovJob[]>([]);
@@ -74,6 +76,7 @@ export const JobsPage: React.FC = () => {
           {
             category: 'job',
             include_sources: true,
+            verification_status: verificationFilter,
             state_scope: stateScope,
             q: debouncedQuery.trim() || undefined,
           },
@@ -100,7 +103,7 @@ export const JobsPage: React.FC = () => {
           const message =
             err instanceof Error
               ? err.message
-              : 'Unable to fetch verified government employment resources right now.';
+              : 'Unable to fetch government employment resources right now.';
           setError(message);
         }
       } finally {
@@ -109,7 +112,7 @@ export const JobsPage: React.FC = () => {
         }
       }
     },
-    [debouncedQuery, level],
+    [debouncedQuery, level, verificationFilter],
   );
 
   useEffect(() => {
@@ -139,6 +142,20 @@ export const JobsPage: React.FC = () => {
     [vacancies, query, category, level, qualification, sortBy],
   );
 
+  const verifiedFilteredJobs = useMemo(
+    () => filteredJobs.filter((j) => j.verifiedSource),
+    [filteredJobs],
+  );
+  const pendingFilteredJobs = useMemo(
+    () => filteredJobs.filter((j) => !j.verifiedSource),
+    [filteredJobs],
+  );
+
+  const verifiedCountTotal =
+    portals.filter((p) => p.verifiedSource).length + vacancies.filter((j) => j.verifiedSource).length;
+  const pendingCountTotal =
+    portals.filter((p) => !p.verifiedSource).length + vacancies.filter((j) => !j.verifiedSource).length;
+
   const resetFilters = () => {
     setQuery('');
     setDebouncedQuery('');
@@ -146,13 +163,15 @@ export const JobsPage: React.FC = () => {
     setLevel('All');
     setQualification('All');
     setSortBy('closingSoon');
+    setVerificationFilter('all');
   };
 
   const hasActiveFilters =
     Boolean(query.trim()) ||
     category !== 'All' ||
     level !== 'All' ||
-    qualification !== 'All';
+    qualification !== 'All' ||
+    verificationFilter !== 'all';
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -177,23 +196,43 @@ export const JobsPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Verified Employment API Status Strip */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-xs">
+      {/* Employment Verification Status Strip & Source Filter */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-[10px] border border-[#E2E8F0] dark:border-[#26384F] bg-[#F5F7FA] dark:bg-[#101B2B] text-xs">
         <div className="flex flex-wrap items-center gap-2 text-[#66758A] dark:text-[#AAB8C8]">
           <Database className="w-3.5 h-3.5 text-[#168C83] dark:text-[#2CB6A7]" />
-          <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">
+          <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9] tabular-nums">
             {loading && portals.length === 0 && vacancies.length === 0
               ? 'Loading official employment resources…'
-              : `Verified Employment Directory (${portals.length} official portal${portals.length === 1 ? '' : 's'} · ${vacancies.length} recruitment listing${vacancies.length === 1 ? '' : 's'})`}
+              : `${verifiedCountTotal} Verified · ${pendingCountTotal} Auto-discovered (Verification Pending)`}
           </span>
-          <span aria-hidden="true" className="hidden sm:inline">·</span>
-          <span>Source: Verified Govt Portals</span>
+          {loading && (portals.length > 0 || vacancies.length > 0) && (
+            <span role="status" className="font-medium text-[#168C83] dark:text-[#2CB6A7]">
+              · Updating…
+            </span>
+          )}
         </div>
-        {loading && (portals.length > 0 || vacancies.length > 0) && (
-          <span role="status" className="font-medium text-[#168C83] dark:text-[#2CB6A7]">
-            Updating results…
-          </span>
-        )}
+
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter jobs by verification status">
+          {[
+            { id: 'all' as const, label: 'All Sources' },
+            { id: 'verified' as const, label: 'Verified Only' },
+            { id: 'pending' as const, label: 'Auto-discovered (Pending)' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={verificationFilter === tab.id}
+              onClick={() => setVerificationFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer ${
+                verificationFilter === tab.id
+                  ? 'bg-[#15345B] text-white'
+                  : 'bg-white dark:bg-[#19283B] border border-[#E2E8F0] dark:border-[#26384F] text-[#243449] dark:text-[#AAB8C8] hover:border-[#168C83]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Error State */}
@@ -353,9 +392,21 @@ export const JobsPage: React.FC = () => {
                           <span aria-hidden="true">·</span>
                           <span>{portal.level === 'Central' ? 'Central Govt' : portal.state}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            {portal.verificationLabel}
+                          <span
+                            className={`inline-flex items-center gap-1 font-medium ${
+                              portal.verifiedSource
+                                ? 'text-[#21865B] dark:text-[#34D399]'
+                                : 'text-[#B45309] dark:text-[#FBBF24] bg-[#FEF3C7]/70 dark:bg-[#451A03]/50 border border-[#F59E0B]/40 px-2 py-0.5 rounded-[7px]'
+                            }`}
+                          >
+                            {portal.verifiedSource ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            {portal.verificationLabel === 'Pending Verification'
+                              ? 'Auto-discovered — Verification Pending'
+                              : portal.verificationLabel}
                           </span>
                         </div>
 
@@ -421,17 +472,18 @@ export const JobsPage: React.FC = () => {
                               </span>
                             </div>
                           )}
-                          {portal.sourceName && (
+                          {(portal.sourceUrl || portal.sourceName || portal.applicationUrl !== '#') && (
                             <div>
-                              <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">Source: </span>
-                              {portal.sourceUrl ? (
+                              <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">Official Source: </span>
+                              {portal.sourceUrl || portal.applicationUrl !== '#' ? (
                                 <a
-                                  href={portal.sourceUrl}
+                                  href={portal.sourceUrl || portal.applicationUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[#168C83] dark:text-[#2CB6A7] hover:underline"
+                                  className="inline-flex items-center gap-1 text-[#168C83] dark:text-[#2CB6A7] font-medium hover:underline break-all"
                                 >
-                                  {portal.sourceName}
+                                  {portal.sourceName || portal.sourceUrl || portal.applicationUrl}
+                                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                                 </a>
                               ) : (
                                 <span className="text-[#66758A] dark:text-[#AAB8C8]">{portal.sourceName}</span>
@@ -515,13 +567,13 @@ export const JobsPage: React.FC = () => {
               <div className="mt-5 js-card p-8 text-center">
                 <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9]">
                   {vacancies.length === 0
-                    ? 'No individual recruitment notifications published yet'
+                    ? 'No matching recruitment notifications found'
                     : 'No matching individual recruitments'}
                 </h3>
                 <p className="mt-1.5 text-sm text-[#66758A] dark:text-[#AAB8C8] max-w-xl mx-auto">
                   {vacancies.length === 0
-                    ? 'Browse live verified public and private openings directly through the Official Employment Portals listed above.'
-                    : 'Adjust your search keywords, sector, or qualification filter.'}
+                    ? 'Switch Verification Source to All Sources or browse verified openings through the Official Employment Portals listed above.'
+                    : 'Adjust your search keywords, sector, qualification, or verification filter.'}
                 </p>
                 {hasActiveFilters && (
                   <button
@@ -534,10 +586,39 @@ export const JobsPage: React.FC = () => {
                 )}
               </div>
             ) : (
-              <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredJobs.map((job) => (
-                  <JobCard key={job.id} job={job} />
-                ))}
+              <div className="mt-6 space-y-8">
+                {verifiedFilteredJobs.length > 0 && (
+                  <div>
+                    <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9] flex items-center gap-2 mb-4">
+                      <CheckCircle2 className="w-4 h-4 text-[#21865B] dark:text-[#34D399]" aria-hidden="true" />
+                      Verified Recruitment Listings ({verifiedFilteredJobs.length})
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {verifiedFilteredJobs.map((job) => (
+                        <JobCard key={job.id} job={job} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {pendingFilteredJobs.length > 0 && (
+                  <div>
+                    <div className="mb-4">
+                      <h3 className="font-display text-base font-bold text-[#15345B] dark:text-[#F1F5F9] flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" aria-hidden="true" />
+                        Auto-discovered — Verification Pending ({pendingFilteredJobs.length})
+                      </h3>
+                      <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+                        Automatically published from official Indian government feeds (.gov.in / .nic.in). Original notice links are attached while independent verification is pending.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {pendingFilteredJobs.map((job) => (
+                        <JobCard key={job.id} job={job} />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>

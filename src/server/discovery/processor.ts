@@ -1,14 +1,31 @@
+import { createHash } from 'crypto';
 import { INDIAN_STATES } from '../../data/constants.ts';
+import {
+  createDefaultKeywordConfig,
+  evaluateTextAgainstKeywordConfig,
+  type KeywordDiscoveryConfig,
+  type KeywordEvaluationResult,
+} from '../../utils/discoveryKeywords.ts';
 import { sanitizeSchemeCategory, truncateAtWordBoundary } from '../../utils/schemeSync.ts';
 import type {
   DiscoveryProcessOutput,
   DiscoverySourceDefinition,
   ExistingOpportunityFingerprint,
   ExpiredOpportunityUpdate,
+  PendingOpportunityUpdate,
   ProcessedOpportunityCandidate,
   RawDiscoveredItem,
   RejectedDiscoveryRecord,
 } from './types.ts';
+
+export function toDeterministicOpportunityUuid(seed: string): string {
+  const hash = createHash('sha256').update(`jansathi-opp-v1:${seed.trim().toLowerCase()}`).digest();
+  // Set RFC 4122 version 4 and variant bits for valid PostgreSQL uuid format
+  hash[6] = (hash[6] & 0x0f) | 0x40;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 const TRACKING_QUERY_PARAMS = new Set([
   'utm_source',
@@ -48,70 +65,6 @@ const MONTH_MAP: Record<string, number> = {
   dec: 12,
   december: 12,
 };
-
-const SCHEME_DISCOVERY_KEYWORDS = [
-  'yojana',
-  'scheme',
-  'scholarship',
-  'fellowship',
-  'pradhan mantri',
-  'pm-',
-  'abhiyaan',
-  'abhiyan',
-  'nidhi',
-  'subsidy',
-  'pension',
-  'kisan',
-  'ayushman',
-  'awas',
-  'kaushal',
-  'livelihood',
-  'welfare',
-  'grant',
-  'beneficiar',
-  'financial assistance',
-  'credit guarantee',
-  'cabinet approves',
-  'mudra',
-  'svanidhi',
-  'vishwakarma',
-  'surya ghar',
-];
-
-const JOB_VACANCY_KEYWORDS = [
-  'recruitment',
-  'vacancy',
-  'vacancies',
-  'notification',
-  'combined graduate level',
-  'cgl',
-  'chsl',
-  'ssc ',
-  'upsc',
-  'ibps',
-  'rrb ',
-  'railway recruitment',
-  'apprentice',
-  'apprenticeship',
-  'walk-in interview',
-  'direct recruitment',
-  'posts of',
-  'apply online for post',
-  'constable',
-  'sub-inspector',
-  'probationary officer',
-];
-
-const EMPLOYMENT_PORTAL_KEYWORDS = [
-  'national career service',
-  'ncs portal',
-  'employment exchange portal',
-  'career guidance portal',
-  'jobseeker registration',
-  'rojgar sangam portal',
-  'rozgar mela portal',
-  'official employment portal',
-];
 
 const REJECTED_NOISE_PATTERNS = [
   /FrontPhotoGallery\.aspx/i,
@@ -303,17 +256,47 @@ export function isDeadlineExpired(
   return normalized < todayIso;
 }
 
+const NAMED_XML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+  ndash: '–',
+  mdash: '—',
+};
+
 function decodeXmlText(raw: string): string {
   return raw
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d{1,6});/g, (_full, codeStr: string) => {
+      const code = Number(codeStr);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (_full, hexStr: string) => {
+      const code = Number.parseInt(hexStr, 16);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name: string) => {
+      const replacement = NAMED_XML_ENTITIES[name.toLowerCase()];
+      return replacement !== undefined ? replacement : full;
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -366,6 +349,7 @@ export function parseOfficialFeedXml(
     const title = extractFirstTag(block, ['title']);
     const link = isAtom ? extractAtomLink(block) : extractFirstTag(block, ['link', 'guid']);
     const description = extractFirstTag(block, ['description', 'summary', 'content', 'content:encoded']);
+    const sourceContent = extractFirstTag(block, ['content:encoded', 'content', 'summary']);
     const publicationDateRaw =
       extractFirstTag(block, ['pubDate', 'published', 'updated', 'dc:date']) || null;
     const categories = extractAllTags(block, 'category');
@@ -375,6 +359,9 @@ export function parseOfficialFeedXml(
     items.push({
       title,
       description,
+      ...(sourceContent && sourceContent !== description
+        ? { sourceContent: sourceContent.slice(0, 4000) }
+        : {}),
       link,
       sourceUrl: link,
       publicationDateRaw,
@@ -389,56 +376,46 @@ export function parseOfficialFeedXml(
   return items;
 }
 
-export function classifyDiscoveryItem(item: RawDiscoveredItem): {
+export function classifyDiscoveryItem(
+  item: RawDiscoveredItem,
+  keywordConfig: KeywordDiscoveryConfig = createDefaultKeywordConfig(),
+): {
   relevant: boolean;
   category: 'scheme' | 'job';
   isEmploymentPortal: boolean;
+  evaluation: KeywordEvaluationResult;
   reason?: string;
 } {
   if (REJECTED_NOISE_PATTERNS.some((re) => re.test(item.link) || re.test(item.sourceUrl))) {
+    const emptyEval = evaluateTextAgainstKeywordConfig(
+      { title: '', description: '', sourceContent: '' },
+      keywordConfig,
+    );
     return {
       relevant: false,
       category: 'scheme',
       isEmploymentPortal: false,
+      evaluation: emptyEval,
       reason: 'Media gallery link rather than scheme/recruitment announcement',
     };
   }
 
-  const haystack = `${item.title} ${item.description} ${item.categories.join(' ')}`.toLowerCase();
+  const evaluation = evaluateTextAgainstKeywordConfig(
+    {
+      title: item.title,
+      description: item.description,
+      sourceContent: item.sourceContent,
+      categories: item.categories,
+    },
+    keywordConfig,
+  );
 
-  const isPortal = EMPLOYMENT_PORTAL_KEYWORDS.some((kw) => haystack.includes(kw));
-  const hasJobKeyword = JOB_VACANCY_KEYWORDS.some((kw) => haystack.includes(kw));
-  const hasSchemeKeyword = SCHEME_DISCOVERY_KEYWORDS.some((kw) => haystack.includes(kw));
-
-  if (isPortal) {
+  if (evaluation.matched) {
     return {
       relevant: true,
-      category: 'job',
-      isEmploymentPortal: true,
-    };
-  }
-
-  if (hasJobKeyword && !hasSchemeKeyword) {
-    return {
-      relevant: true,
-      category: 'job',
-      isEmploymentPortal: false,
-    };
-  }
-
-  if (hasSchemeKeyword) {
-    return {
-      relevant: true,
-      category: 'scheme',
-      isEmploymentPortal: false,
-    };
-  }
-
-  if (hasJobKeyword) {
-    return {
-      relevant: true,
-      category: 'job',
-      isEmploymentPortal: false,
+      category: evaluation.recommendedCategory,
+      isEmploymentPortal: evaluation.isEmploymentPortal,
+      evaluation,
     };
   }
 
@@ -446,7 +423,8 @@ export function classifyDiscoveryItem(item: RawDiscoveredItem): {
     relevant: false,
     category: 'scheme',
     isEmploymentPortal: false,
-    reason: 'Announcement did not match citizen welfare scheme or government recruitment criteria',
+    evaluation,
+    reason: 'Announcement did not match configured citizen scheme, scholarship, training, or recruitment keywords',
   };
 }
 
@@ -501,7 +479,13 @@ export function extractEligibilityHints(
   text: string,
   category: 'scheme' | 'job',
   isEmploymentPortal: boolean,
+  recommendedTopicalCategory?: string,
 ): Record<string, unknown> {
+  const topical =
+    category === 'job'
+      ? 'Employment'
+      : recommendedTopicalCategory || sanitizeSchemeCategory(text);
+
   const hints: Record<string, unknown> = {
     summary:
       category === 'job'
@@ -509,7 +493,7 @@ export function extractEligibilityHints(
           ? 'Refer to the official employment portal for candidate registration and service eligibility.'
           : 'Refer to the official recruitment notification for post-wise age, education, and category criteria.'
         : 'Refer to the official government announcement and portal guidelines for beneficiary eligibility.',
-    topical_category: category === 'job' ? 'Employment' : sanitizeSchemeCategory(text),
+    topical_category: topical,
     opportunity_kind: category === 'job' ? (isEmploymentPortal ? 'employment_portal' : 'vacancy') : 'scheme',
     ...(category === 'job'
       ? { opportunity_type: isEmploymentPortal ? 'portal' : 'vacancy' }
@@ -559,26 +543,39 @@ export function processDiscoveredItems(
   rawItems: RawDiscoveredItem[],
   existingOpportunities: ExistingOpportunityFingerprint[],
   now: Date = new Date(),
+  keywordConfig: KeywordDiscoveryConfig = createDefaultKeywordConfig(),
 ): DiscoveryProcessOutput {
   const todayIso = now.toISOString().slice(0, 10);
   const discoveredAtIso = now.toISOString();
 
-  const seenCanonicalUrls = new Set<string>();
-  const seenTitleKeys = new Set<string>();
+  const existingById = new Map<string, ExistingOpportunityFingerprint>();
+  const existingByUrl = new Map<string, ExistingOpportunityFingerprint>();
+  const existingByTitle = new Map<string, ExistingOpportunityFingerprint>();
+
+  const seenBatchUrls = new Set<string>();
+  const seenBatchTitles = new Set<string>();
+  const seenBatchIds = new Set<string>();
 
   const expiredUpdates: ExpiredOpportunityUpdate[] = [];
   for (const existing of existingOpportunities) {
+    if (existing.id) {
+      existingById.set(existing.id.toLowerCase(), existing);
+    }
+
     const appCanonical = canonicalizeUrl(existing.application_url);
-    if (appCanonical) seenCanonicalUrls.add(appCanonical);
+    if (appCanonical) existingByUrl.set(appCanonical, existing);
 
     const metaAppCanonical = canonicalizeUrl(readMetaString(existing.eligibility, 'canonicalUrl'));
-    if (metaAppCanonical) seenCanonicalUrls.add(metaAppCanonical);
+    if (metaAppCanonical) existingByUrl.set(metaAppCanonical, existing);
 
     const metaSourceCanonical = canonicalizeUrl(readMetaString(existing.eligibility, 'sourceUrl'));
-    if (metaSourceCanonical) seenCanonicalUrls.add(metaSourceCanonical);
+    if (metaSourceCanonical) existingByUrl.set(metaSourceCanonical, existing);
+
+    const metaCanonSource = canonicalizeUrl(readMetaString(existing.eligibility, 'canonicalSourceUrl'));
+    if (metaCanonSource) existingByUrl.set(metaCanonSource, existing);
 
     const titleKey = normalizeTitleFingerprint(existing.title || '');
-    if (titleKey) seenTitleKeys.add(titleKey);
+    if (titleKey) existingByTitle.set(titleKey, existing);
 
     const isCurrentlyActive = String(existing.status || '').trim().toLowerCase() === 'active';
     if (isCurrentlyActive && isDeadlineExpired(existing.application_deadline, todayIso)) {
@@ -594,6 +591,7 @@ export function processDiscoveredItems(
   }
 
   const candidates: ProcessedOpportunityCandidate[] = [];
+  const pendingUpdates: PendingOpportunityUpdate[] = [];
   const rejected: RejectedDiscoveryRecord[] = [];
   let duplicatesSkipped = 0;
 
@@ -619,7 +617,7 @@ export function processDiscoveredItems(
       continue;
     }
 
-    const classification = classifyDiscoveryItem(item);
+    const classification = classifyDiscoveryItem(item, keywordConfig);
     if (!classification.relevant) {
       rejected.push({
         title: cleanTitle,
@@ -643,20 +641,32 @@ export function processDiscoveredItems(
     }
 
     const titleKey = normalizeTitleFingerprint(cleanTitle);
+    const deterministicId = toDeterministicOpportunityUuid(
+      canonicalSourceUrl || canonicalApplicationUrl || titleKey || cleanTitle,
+    );
+
     if (
-      seenCanonicalUrls.has(canonicalApplicationUrl) ||
-      seenCanonicalUrls.has(canonicalSourceUrl) ||
-      (titleKey && seenTitleKeys.has(titleKey))
+      seenBatchIds.has(deterministicId) ||
+      seenBatchUrls.has(canonicalApplicationUrl) ||
+      seenBatchUrls.has(canonicalSourceUrl) ||
+      (titleKey && seenBatchTitles.has(titleKey))
     ) {
       duplicatesSkipped++;
       continue;
     }
 
-    seenCanonicalUrls.add(canonicalApplicationUrl);
-    seenCanonicalUrls.add(canonicalSourceUrl);
-    if (titleKey) seenTitleKeys.add(titleKey);
+    seenBatchIds.add(deterministicId);
+    seenBatchUrls.add(canonicalApplicationUrl);
+    seenBatchUrls.add(canonicalSourceUrl);
+    if (titleKey) seenBatchTitles.add(titleKey);
 
-    const combinedText = `${cleanTitle}. ${item.description || ''}`.trim();
+    const matchedExisting =
+      existingById.get(deterministicId) ||
+      existingByUrl.get(canonicalSourceUrl) ||
+      existingByUrl.get(canonicalApplicationUrl) ||
+      (titleKey ? existingByTitle.get(titleKey) : undefined);
+
+    const combinedText = `${cleanTitle}. ${item.description || ''} ${item.sourceContent || ''}`.trim();
     const publicationDate = parseFlexibleDate(item.publicationDateRaw);
     const applicationDeadline = extractDeadlineIso(combinedText);
     const expired = isDeadlineExpired(applicationDeadline, todayIso);
@@ -665,17 +675,21 @@ export function processDiscoveredItems(
 
     const description = item.description
       ? truncateAtWordBoundary(item.description, 1200)
-      : truncateAtWordBoundary(
-          `Official announcement from ${item.feedName}: ${cleanTitle}. Pending moderator review against linked government circular.`,
-          1200,
-        );
+      : item.sourceContent
+        ? truncateAtWordBoundary(item.sourceContent, 1200)
+        : truncateAtWordBoundary(
+            `Official announcement from ${item.feedName}: ${cleanTitle}. Auto-discovered from an official government source; independent verification pending.`,
+            1200,
+          );
 
     const baseEligibility = extractEligibilityHints(
       combinedText,
       classification.category,
       classification.isEmploymentPortal,
+      classification.evaluation.recommendedTopicalCategory,
     );
 
+    const { evaluation } = classification;
     const sourceMeta = {
       sourceUrl: item.sourceUrl.slice(0, 400),
       canonicalSourceUrl,
@@ -690,6 +704,11 @@ export function processDiscoveredItems(
           ? 'employment_portal'
           : 'vacancy'
         : 'scheme',
+      matchedKeywordGroups: evaluation.matchedGroupIds,
+      matchedKeywords: evaluation.matchedKeywords,
+      relevanceScore: evaluation.relevanceScore,
+      priorityScore: evaluation.priorityScore,
+      priorityTier: evaluation.priorityTier,
     };
 
     const eligibility: Record<string, unknown> = {
@@ -702,13 +721,14 @@ export function processDiscoveredItems(
         classification.category === 'job'
           ? classification.isEmploymentPortal
             ? 'Official government employment portal services and vacancy search.'
-            : 'Public-sector recruitment opportunity — review the official notice for pay scale and selection stages.'
-          : 'Discovered from an official government announcement feed — pending human verification before publication.',
+            : 'Auto-discovered public-sector recruitment opportunity — review the official notice for pay scale and selection stages (verification pending).'
+          : 'Auto-discovered from an official government announcement feed — verification pending.',
       items: [description],
       _sourceMeta: sourceMeta,
     };
 
-    candidates.push({
+    const candidate: ProcessedOpportunityCandidate = {
+      id: matchedExisting ? matchedExisting.id : deterministicId,
       category: classification.category,
       isEmploymentPortal: classification.isEmploymentPortal,
       title: cleanTitle,
@@ -719,22 +739,61 @@ export function processDiscoveredItems(
       eligibility,
       benefits,
       applicationUrl: item.link.slice(0, 400),
+      sourceUrl: item.sourceUrl.slice(0, 400),
       canonicalApplicationUrl,
       canonicalSourceUrl,
       applicationDeadline,
       publicationDate,
-      // Strict requirement: newly discovered announcements MUST stay pending verification
+      // Strict requirement: keyword matches MUST NEVER mark announcements as verified
       verificationStatus: 'pending',
       status: expired ? 'expired' : 'active',
       sourceIdRef: item.feedId,
       sourceName: item.feedName,
       sourceWebsiteUrl: item.feedWebsiteUrl,
       sourceType: item.sourceType,
-    });
+      matchedKeywordGroups: evaluation.matchedGroupIds,
+      matchedKeywords: evaluation.matchedKeywords,
+      relevanceScore: evaluation.relevanceScore,
+      priorityScore: evaluation.priorityScore,
+      priorityTier: evaluation.priorityTier,
+    };
+
+    if (matchedExisting) {
+      const existingStatusNorm = String(matchedExisting.verification_status || '').trim().toLowerCase();
+      if (existingStatusNorm === 'verified') {
+        // Never overwrite verified opportunities
+        duplicatesSkipped++;
+        continue;
+      }
+
+      const existingDeadline = parseFlexibleDate(matchedExisting.application_deadline) || null;
+      const existingActiveStatus = String(matchedExisting.status || '').trim().toLowerCase() || 'active';
+      const hasMeaningfulChange =
+        (matchedExisting.description || '').trim() !== description.trim() ||
+        (matchedExisting.department || '').trim() !== department.trim() ||
+        existingDeadline !== applicationDeadline ||
+        existingActiveStatus !== candidate.status ||
+        (canonicalizeUrl(matchedExisting.application_url) || '') !== canonicalApplicationUrl;
+
+      if (hasMeaningfulChange) {
+        pendingUpdates.push({
+          existingId: matchedExisting.id,
+          candidate,
+        });
+      } else {
+        duplicatesSkipped++;
+      }
+      continue;
+    }
+
+    candidates.push(candidate);
   }
+
+  candidates.sort((a, b) => (b.priorityScore ?? 0) - (a.priorityScore ?? 0));
 
   return {
     candidates,
+    pendingUpdates,
     expiredUpdates,
     duplicatesSkipped,
     rejected,

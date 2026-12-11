@@ -1,4 +1,9 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  formatOpportunityRecord,
+  type FormattedOpportunity,
+  type SupabaseOpportunityRow,
+} from '../../utils/supabaseOpportunities.ts';
 import {
   createSupabaseServerClient,
   isSupabaseConfigured,
@@ -8,6 +13,7 @@ import type {
   DiscoverySourceDefinition,
   ExistingOpportunityFingerprint,
   ExpiredOpportunityUpdate,
+  PendingOpportunityUpdate,
   ProcessedOpportunityCandidate,
   SupabaseWriteMode,
 } from './types.ts';
@@ -19,21 +25,15 @@ interface CachedCuratorSession {
 
 let cachedCuratorSession: CachedCuratorSession | null = null;
 
-function getSupabaseUrlAndAnonKey(): { url: string; key: string } | null {
-  const url = (process.env.SUPABASE_URL || '').trim();
-  const key = (
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  if (!url || !key) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return { url: parsed.origin, key };
-  } catch {
-    return null;
-  }
+export function resetCuratorSessionForTests(): void {
+  cachedCuratorSession = null;
+}
+
+function isRpcMissingError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return code === 'PGRST202' || code === '42883' || msg.includes('could not find the function');
 }
 
 export async function resolveSupabaseDiscoveryClients(options?: {
@@ -55,7 +55,7 @@ export async function resolveSupabaseDiscoveryClients(options?: {
 
   const readClient = createSupabaseServerClient(options?.callerAccessToken);
 
-  // 1. Caller-authenticated Supabase Bearer JWT (least-privilege interactive admin session)
+  // 1. Caller-authenticated Supabase Bearer JWT (least-privilege interactive curator session)
   if (options?.callerAccessToken) {
     return {
       readClient,
@@ -65,15 +65,16 @@ export async function resolveSupabaseDiscoveryClients(options?: {
     };
   }
 
-  // 2. Dedicated least-privilege Supabase curator user credentials (subject to RLS, no bypass)
+  // 2. Dedicated least-privilege Supabase sync user credentials (subject to RLS, never service_role)
   const syncEmail = (process.env.SUPABASE_SYNC_EMAIL || '').trim();
   const syncPassword = (process.env.SUPABASE_SYNC_PASSWORD || '').trim();
   if (syncEmail && syncPassword) {
     const now = Date.now();
     if (cachedCuratorSession && cachedCuratorSession.expiresAtMs - 60_000 > now) {
+      const scopedClient = createSupabaseServerClient(cachedCuratorSession.accessToken);
       return {
-        readClient,
-        writeClient: createSupabaseServerClient(cachedCuratorSession.accessToken),
+        readClient: scopedClient,
+        writeClient: scopedClient,
         writeMode: 'curator_env',
         writeNote: null,
       };
@@ -91,44 +92,37 @@ export async function resolveSupabaseDiscoveryClients(options?: {
           accessToken: data.session.access_token,
           expiresAtMs: now + expiresInSec * 1000,
         };
+        const scopedClient = createSupabaseServerClient(data.session.access_token);
         return {
-          readClient,
-          writeClient: createSupabaseServerClient(data.session.access_token),
+          readClient: scopedClient,
+          writeClient: scopedClient,
           writeMode: 'curator_env',
           writeNote: null,
         };
       }
+      return {
+        readClient,
+        writeClient: null,
+        writeMode: 'read_only_discovery',
+        writeNote: `Supabase sync account authentication failed (${error?.message || 'invalid credentials'}). Database persistence disabled.`,
+      };
     } catch {
-      // Fall through cleanly without exposing credentials
+      return {
+        readClient,
+        writeClient: null,
+        writeMode: 'read_only_discovery',
+        writeNote: 'Unable to sign in Supabase sync account; database persistence disabled.',
+      };
     }
   }
 
-  // 3. Optional server-only elevated key if explicitly provided by host environment
-  const cfg = getSupabaseUrlAndAnonKey();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (cfg && serviceKey) {
-    const elevatedClient = createClient(cfg.url, serviceKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
-    return {
-      readClient,
-      writeClient: elevatedClient,
-      writeMode: 'service_role',
-      writeNote: null,
-    };
-  }
-
-  // 4. Default safe read-only discovery mode (no privileged database credentials configured)
+  // 3. Default safe read-only discovery mode (no SUPABASE_SYNC_EMAIL / SUPABASE_SYNC_PASSWORD configured)
   return {
     readClient,
     writeClient: null,
     writeMode: 'read_only_discovery',
     writeNote:
-      'Running with read-only publishable Supabase access. Discovery, deduplication, and expiry checks completed without privileged DB writes.',
+      'SUPABASE_SYNC_EMAIL / SUPABASE_SYNC_PASSWORD not configured; Supabase writes are disabled (persistence not operational).',
   };
 }
 
@@ -137,21 +131,101 @@ export async function loadExistingOpportunitiesForDedup(
 ): Promise<ExistingOpportunityFingerprint[]> {
   if (!readClient) return [];
 
+  const results: ExistingOpportunityFingerprint[] = [];
+  const pageSize = 1000;
   try {
-    const { data, error } = await readClient
+    for (let offset = 0; offset < 50000; offset += pageSize) {
+      const { data, error } = await readClient
+        .from('opportunities')
+        .select(
+          'id, title, department, category, status, verification_status, application_url, application_deadline, eligibility, benefits',
+        )
+        .range(offset, offset + pageSize - 1);
+
+      if (error || !Array.isArray(data) || data.length === 0) {
+        break;
+      }
+
+      results.push(...(data as ExistingOpportunityFingerprint[]));
+      if (data.length < pageSize) break;
+    }
+  } catch {
+    return results;
+  }
+
+  return results;
+}
+
+export async function fetchPersistedPendingOpportunities(
+  readClient: SupabaseClient | null,
+  options?: { category?: 'scheme' | 'job'; limit?: number },
+): Promise<FormattedOpportunity[]> {
+  if (!readClient) return [];
+
+  try {
+    let query = readClient
       .from('opportunities')
       .select(
-        'id, title, category, status, verification_status, application_url, application_deadline, eligibility, benefits',
+        `
+        id, category, title, description, department, state_scope, state, district,
+        eligibility, benefits, application_url, application_deadline, source_id,
+        verification_status, status, last_verified_at, created_at, updated_at,
+        sources (id, name, website_url, source_type, is_active, last_checked_at, created_at)
+      `,
       )
-      .limit(500);
+      .ilike('status', 'active')
+      .ilike('verification_status', 'pending')
+      .order('updated_at', { ascending: false })
+      .limit(options?.limit ?? 50);
 
-    if (error || !Array.isArray(data)) {
-      return [];
+    if (options?.category) {
+      query = query.ilike('category', options.category);
     }
 
-    return data as ExistingOpportunityFingerprint[];
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) return [];
+    return (data as unknown as SupabaseOpportunityRow[]).map((row) =>
+      formatOpportunityRecord(row),
+    );
   } catch {
     return [];
+  }
+}
+
+export async function fetchPersistedSourcesSummary(
+  readClient: SupabaseClient | null,
+): Promise<{
+  sourcesChecked: string[];
+  lastCheckedAt: string | null;
+}> {
+  if (!readClient) return { sourcesChecked: [], lastCheckedAt: null };
+
+  try {
+    const { data, error } = await readClient
+      .from('sources')
+      .select('name, is_active, last_checked_at')
+      .eq('is_active', true)
+      .order('last_checked_at', { ascending: false, nullsFirst: false });
+
+    if (error || !Array.isArray(data)) {
+      return { sourcesChecked: [], lastCheckedAt: null };
+    }
+
+    const sourcesChecked = data
+      .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
+      .filter(Boolean);
+
+    let lastCheckedAt: string | null = null;
+    for (const row of data) {
+      if (typeof row.last_checked_at === 'string' && row.last_checked_at.trim()) {
+        lastCheckedAt = row.last_checked_at;
+        break;
+      }
+    }
+
+    return { sourcesChecked, lastCheckedAt };
+  } catch {
+    return { sourcesChecked: [], lastCheckedAt: null };
   }
 }
 
@@ -160,6 +234,7 @@ export interface PersistDiscoveryParams {
   writeMode: SupabaseWriteMode;
   checkedSources: DiscoverySourceDefinition[];
   candidates: ProcessedOpportunityCandidate[];
+  pendingUpdates?: PendingOpportunityUpdate[];
   expiredUpdates: ExpiredOpportunityUpdate[];
 }
 
@@ -173,7 +248,14 @@ export interface PersistDiscoveryResult {
 export async function persistDiscoveryChangesToSupabase(
   params: PersistDiscoveryParams,
 ): Promise<PersistDiscoveryResult> {
-  const { writeClient, writeMode, checkedSources, candidates, expiredUpdates } = params;
+  const {
+    writeClient,
+    writeMode,
+    checkedSources,
+    candidates,
+    pendingUpdates = [],
+    expiredUpdates,
+  } = params;
 
   if (!writeClient || writeMode === 'read_only_discovery') {
     return {
@@ -181,7 +263,7 @@ export async function persistDiscoveryChangesToSupabase(
       updatedCount: 0,
       expiredUpdatedCount: 0,
       writeBlockedReason:
-        'Supabase write access is not configured on the server; discovered records remain pending in server feed.',
+        'Supabase sync write credentials (SUPABASE_SYNC_EMAIL / SUPABASE_SYNC_PASSWORD) are not configured; persistence is not operational.',
     };
   }
 
@@ -190,125 +272,279 @@ export async function persistDiscoveryChangesToSupabase(
   let expiredUpdatedCount = 0;
   let writeBlockedReason: string | null = null;
   const nowIso = new Date().toISOString();
+  let useRpcPath = true;
 
-  // Map source definitions to Supabase sources table rows (reuse existing rows where URL/name matches)
+  // 1. Upsert checked official sources
   const sourceIdMap = new Map<string, string>();
   try {
-    const { data: existingSources, error: srcLoadErr } = await writeClient
-      .from('sources')
-      .select('id, name, website_url, source_type');
+    if (useRpcPath) {
+      for (const src of checkedSources) {
+        if (!src.enabled) continue;
+        const { data: rpcSourceId, error: rpcErr } = await writeClient.rpc(
+          'sync_upsert_discovery_source',
+          {
+            p_name: src.name,
+            p_website_url: src.websiteUrl,
+            p_source_type: src.sourceType,
+            p_checked_at: nowIso,
+          },
+        );
+        if (rpcErr) {
+          if (isRpcMissingError(rpcErr)) {
+            useRpcPath = false;
+            break;
+          }
+          if (rpcErr.code === '42501') {
+            writeBlockedReason =
+              'Supabase RLS/trigger denied discovery sync role on sources (42501). Ensure the sync user has app_metadata.role = "discovery_sync".';
+            break;
+          }
+        } else if (typeof rpcSourceId === 'string' && rpcSourceId) {
+          sourceIdMap.set(src.id, rpcSourceId);
+          updatedCount++;
+        }
+      }
+    }
 
-    if (srcLoadErr) {
-      if (srcLoadErr.code === '42501') {
+    if (!useRpcPath && !writeBlockedReason) {
+      const { data: existingSources, error: srcLoadErr } = await writeClient
+        .from('sources')
+        .select('id, name, website_url, source_type');
+
+      if (srcLoadErr?.code === '42501') {
         return {
           insertedCount: 0,
           updatedCount: 0,
           expiredUpdatedCount: 0,
           writeBlockedReason:
-            'Supabase RLS blocked write access to sources table (42501). Restrictive curator/RPC permission required.',
+            'Supabase RLS blocked access to sources table (42501). Apply the discovery sync migration and assign discovery_sync role.',
         };
       }
+
+      const existingList = (existingSources || []) as Array<{
+        id: string;
+        name: string;
+        website_url: string | null;
+      }>;
+
+      for (const src of checkedSources) {
+        if (!src.enabled) continue;
+        const srcCanonical = canonicalizeUrl(src.websiteUrl);
+        const matched = existingList.find((row) => {
+          const rowCanonical = canonicalizeUrl(row.website_url);
+          return (
+            (rowCanonical && srcCanonical && rowCanonical === srcCanonical) ||
+            row.name.trim().toLowerCase() === src.name.trim().toLowerCase()
+          );
+        });
+
+        if (matched) {
+          sourceIdMap.set(src.id, matched.id);
+          const { error: updErr } = await writeClient
+            .from('sources')
+            .update({ last_checked_at: nowIso, is_active: true })
+            .eq('id', matched.id);
+          if (!updErr) updatedCount++;
+        } else {
+          const { data: insertedSrc, error: insErr } = await writeClient
+            .from('sources')
+            .insert({
+              name: src.name,
+              website_url: src.websiteUrl,
+              source_type: src.sourceType,
+              is_active: true,
+              last_checked_at: nowIso,
+            })
+            .select('id')
+            .maybeSingle();
+
+          if (insErr) {
+            if (insErr.code === '42501') {
+              writeBlockedReason =
+                'Supabase RLS prevented writing to sources (42501). Apply the discovery sync migration.';
+              break;
+            }
+          } else if (insertedSrc?.id) {
+            sourceIdMap.set(src.id, insertedSrc.id);
+          }
+        }
+      }
     }
 
-    const existingList = (existingSources || []) as Array<{
-      id: string;
-      name: string;
-      website_url: string | null;
-    }>;
-
-    for (const src of checkedSources) {
-      if (!src.enabled) continue;
-      const srcCanonical = canonicalizeUrl(src.websiteUrl);
-      const matched = existingList.find((row) => {
-        const rowCanonical = canonicalizeUrl(row.website_url);
-        return (
-          (rowCanonical && srcCanonical && rowCanonical === srcCanonical) ||
-          row.name.trim().toLowerCase() === src.name.trim().toLowerCase()
-        );
-      });
-
-      if (matched) {
-        sourceIdMap.set(src.id, matched.id);
-        const { error: updErr } = await writeClient
-          .from('sources')
-          .update({ last_checked_at: nowIso, is_active: true })
-          .eq('id', matched.id);
-        if (!updErr) updatedCount++;
-      } else {
-        const { data: insertedSrc, error: insErr } = await writeClient
-          .from('sources')
-          .insert({
-            name: src.name,
-            website_url: src.websiteUrl,
-            source_type: src.sourceType,
-            is_active: true,
-            last_checked_at: nowIso,
-          })
-          .select('id')
-          .maybeSingle();
-
-        if (insErr) {
-          if (insErr.code === '42501') {
-            writeBlockedReason =
-              'Supabase RLS prevented writing to sources/opportunities (42501). Grant scoped curator/RPC permissions.';
+    // 2. Insert newly discovered opportunities ALWAYS as pending verification with deterministic UUID
+    if (!writeBlockedReason && candidates.length > 0) {
+      if (useRpcPath) {
+        for (const c of candidates) {
+          const { data: rpcRows, error: rpcErr } = await writeClient.rpc(
+            'sync_upsert_pending_opportunity',
+            {
+              p_id: c.id,
+              p_category: c.category,
+              p_title: c.title,
+              p_description: c.description,
+              p_department: c.department,
+              p_state_scope: c.stateScope,
+              p_state: c.state,
+              p_eligibility: c.eligibility,
+              p_benefits: c.benefits,
+              p_application_url: c.applicationUrl,
+              p_application_deadline: c.applicationDeadline,
+              p_source_id: sourceIdMap.get(c.sourceIdRef) || null,
+              p_status: c.status,
+            },
+          );
+          if (rpcErr) {
+            if (isRpcMissingError(rpcErr)) {
+              useRpcPath = false;
+              break;
+            }
+            if (rpcErr.code === '42501') {
+              writeBlockedReason =
+                'Supabase RLS blocked inserting newly discovered pending opportunities (42501).';
+              break;
+            }
+            writeBlockedReason = rpcErr.message.slice(0, 180);
             break;
           }
-        } else if (insertedSrc?.id) {
-          sourceIdMap.set(src.id, insertedSrc.id);
+          const actionRow = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+          if (actionRow?.action === 'inserted_pending') insertedCount++;
+          else if (actionRow?.action === 'updated_pending') updatedCount++;
         }
       }
-    }
 
-    // Insert newly discovered opportunities ALWAYS as pending verification
-    if (!writeBlockedReason && candidates.length > 0) {
-      const insertPayloads = candidates.map((c) => ({
-        category: c.category,
-        title: c.title,
-        description: c.description,
-        department: c.department,
-        state_scope: c.stateScope,
-        state: c.state,
-        district: null,
-        eligibility: c.eligibility,
-        benefits: c.benefits,
-        application_url: c.applicationUrl,
-        application_deadline: c.applicationDeadline,
-        source_id: sourceIdMap.get(c.sourceIdRef) || null,
-        verification_status: 'pending' as const,
-        status: c.status,
-        last_verified_at: null,
-        updated_at: nowIso,
-      }));
+      if (!useRpcPath && !writeBlockedReason) {
+        const insertPayloads = candidates.map((c) => ({
+          id: c.id,
+          category: c.category,
+          title: c.title,
+          description: c.description,
+          department: c.department,
+          state_scope: c.stateScope,
+          state: c.state,
+          district: null,
+          eligibility: c.eligibility,
+          benefits: c.benefits,
+          application_url: c.applicationUrl,
+          application_deadline: c.applicationDeadline,
+          source_id: sourceIdMap.get(c.sourceIdRef) || null,
+          verification_status: 'pending' as const,
+          status: c.status,
+          last_verified_at: null,
+          updated_at: nowIso,
+        }));
 
-      const { data: insertedRows, error: oppInsertErr } = await writeClient
-        .from('opportunities')
-        .insert(insertPayloads)
-        .select('id');
+        const { data: insertedRows, error: oppInsertErr } = await writeClient
+          .from('opportunities')
+          .upsert(insertPayloads, { onConflict: 'id', ignoreDuplicates: true })
+          .select('id');
 
-      if (oppInsertErr) {
-        if (oppInsertErr.code === '42501') {
-          writeBlockedReason =
-            'Supabase RLS blocked inserting newly discovered pending opportunities (42501).';
+        if (oppInsertErr) {
+          if (oppInsertErr.code === '42501') {
+            writeBlockedReason =
+              'Supabase RLS blocked inserting newly discovered pending opportunities (42501).';
+          } else {
+            writeBlockedReason = oppInsertErr.message.slice(0, 180);
+          }
         } else {
-          writeBlockedReason = oppInsertErr.message.slice(0, 180);
+          insertedCount = Array.isArray(insertedRows) ? insertedRows.length : insertPayloads.length;
         }
-      } else {
-        insertedCount = Array.isArray(insertedRows) ? insertedRows.length : insertPayloads.length;
       }
     }
 
-    // Mark expired opportunities appropriately without deleting historical records
+    // 3. Update existing pending opportunities in-place (preserving ID & verification_status = 'pending')
+    if (!writeBlockedReason && pendingUpdates.length > 0) {
+      for (const upd of pendingUpdates) {
+        const c = upd.candidate;
+        if (useRpcPath) {
+          const { data: rpcRows, error: rpcErr } = await writeClient.rpc(
+            'sync_upsert_pending_opportunity',
+            {
+              p_id: upd.existingId,
+              p_category: c.category,
+              p_title: c.title,
+              p_description: c.description,
+              p_department: c.department,
+              p_state_scope: c.stateScope,
+              p_state: c.state,
+              p_eligibility: c.eligibility,
+              p_benefits: c.benefits,
+              p_application_url: c.applicationUrl,
+              p_application_deadline: c.applicationDeadline,
+              p_source_id: sourceIdMap.get(c.sourceIdRef) || null,
+              p_status: c.status,
+            },
+          );
+          if (!rpcErr) {
+            const actionRow = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+            if (actionRow?.action === 'updated_pending') updatedCount++;
+            continue;
+          }
+          if (!isRpcMissingError(rpcErr)) {
+            if (rpcErr.code === '42501') {
+              writeBlockedReason =
+                'Supabase RLS blocked updating pending opportunity (42501).';
+            }
+            break;
+          }
+          useRpcPath = false;
+        }
+
+        const { error: updErr } = await writeClient
+          .from('opportunities')
+          .update({
+            description: c.description,
+            department: c.department,
+            state_scope: c.stateScope,
+            state: c.state,
+            eligibility: c.eligibility,
+            benefits: c.benefits,
+            application_url: c.applicationUrl,
+            application_deadline: c.applicationDeadline,
+            source_id: sourceIdMap.get(c.sourceIdRef) || null,
+            verification_status: 'pending' as const,
+            status: c.status,
+            last_verified_at: null,
+            updated_at: nowIso,
+          })
+          .eq('id', upd.existingId)
+          .ilike('verification_status', 'pending');
+
+        if (!updErr) {
+          updatedCount++;
+        }
+      }
+    }
+
+    // 4. Mark expired opportunities idempotently without deleting historical records
     if (!writeBlockedReason && expiredUpdates.length > 0) {
       const expiredIds = expiredUpdates.map((item) => item.id);
-      const { data: updatedExpired, error: expireErr } = await writeClient
-        .from('opportunities')
-        .update({ status: 'expired', updated_at: nowIso })
-        .in('id', expiredIds)
-        .select('id');
+      if (useRpcPath) {
+        const { data: expiredCountData, error: rpcExpireErr } = await writeClient.rpc(
+          'sync_mark_expired_opportunities',
+          { p_ids: expiredIds },
+        );
+        if (!rpcExpireErr && typeof expiredCountData === 'number') {
+          expiredUpdatedCount = expiredCountData;
+          updatedCount += expiredUpdatedCount;
+        } else if (!rpcExpireErr || isRpcMissingError(rpcExpireErr)) {
+          useRpcPath = false;
+        }
+      }
 
-      if (!expireErr) {
-        expiredUpdatedCount = Array.isArray(updatedExpired) ? updatedExpired.length : expiredIds.length;
-        updatedCount += expiredUpdatedCount;
+      if (!useRpcPath) {
+        const { data: updatedExpired, error: expireErr } = await writeClient
+          .from('opportunities')
+          .update({ status: 'expired', updated_at: nowIso })
+          .in('id', expiredIds)
+          .ilike('status', 'active')
+          .select('id');
+
+        if (!expireErr) {
+          expiredUpdatedCount = Array.isArray(updatedExpired)
+            ? updatedExpired.length
+            : expiredIds.length;
+          updatedCount += expiredUpdatedCount;
+        }
       }
     }
   } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,11 +10,21 @@ import {
   ChevronDown,
   ChevronUp,
   AlertCircle,
+  AlertTriangle,
+  Archive,
+  Clock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ScamAwarenessBanner } from '../components/ScamAwarenessBanner';
-import { fetchOpportunityById, mapOpportunityToScheme } from '../services/opportunitiesService';
-import type { Scheme } from '../types';
+import { RelatedSchemesSection } from '../components/RelatedSchemesSection';
+import {
+  fetchOpportunityById,
+  fetchRelatedOpportunities,
+  mapOpportunityToScheme,
+} from '../services/opportunitiesService';
+import { findRelatedSchemes } from '../utils/relatedSchemes';
+import { getDaysRemaining } from '../utils/filterUtils';
+import type { RelatedSchemeMatch, Scheme } from '../types';
 
 export const SchemeDetailPage: React.FC = () => {
   const { id } = useParams();
@@ -39,6 +49,9 @@ export const SchemeDetailPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(!cachedScheme && Boolean(id));
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  const [apiRelatedMatches, setApiRelatedMatches] = useState<RelatedSchemeMatch[] | null>(null);
+  const [relatedLoading, setRelatedLoading] = useState<boolean>(false);
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [reportOpen, setReportOpen] = useState(false);
@@ -68,6 +81,12 @@ export const SchemeDetailPage: React.FC = () => {
   );
 
   useEffect(() => {
+    setFetchedScheme(null);
+    setError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [id]);
+
+  useEffect(() => {
     if (cachedScheme || !id) {
       setLoading(false);
       return;
@@ -78,6 +97,62 @@ export const SchemeDetailPage: React.FC = () => {
   }, [cachedScheme, id, loadDetail, reloadNonce]);
 
   const scheme = cachedScheme || fetchedScheme;
+
+  useEffect(() => {
+    if (!scheme?.id) {
+      setApiRelatedMatches(null);
+      return;
+    }
+    const controller = new AbortController();
+    setRelatedLoading(true);
+    void fetchRelatedOpportunities(
+      scheme.id,
+      { limit: 12, include_expired: true },
+      controller.signal,
+    )
+      .then((res) => {
+        const mapped: RelatedSchemeMatch[] = res.related.map((item) => ({
+          scheme: mapOpportunityToScheme(item.opportunity),
+          score: item.score,
+          matchReasons: item.matchReasons,
+          sharedBeneficiaries: item.sharedBeneficiaries,
+          sharedKeywords: item.sharedKeywords,
+        }));
+        setApiRelatedMatches(mapped);
+      })
+      .catch((err) => {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        setApiRelatedMatches(null);
+      })
+      .finally(() => {
+        setRelatedLoading(false);
+      });
+    return () => controller.abort();
+  }, [scheme?.id]);
+
+  const relatedMatches = useMemo(() => {
+    if (!scheme) return [];
+    const fallbackPool = supabaseSchemes.length > 0 ? supabaseSchemes : schemes;
+    const localMatches = findRelatedSchemes(scheme, fallbackPool, {
+      limit: 12,
+      includeExpired: true,
+    });
+
+    if (!apiRelatedMatches || apiRelatedMatches.length === 0) {
+      return localMatches;
+    }
+
+    const merged = [...apiRelatedMatches];
+    const seenIds = new Set(merged.map((m) => m.scheme.id.toLowerCase()));
+    seenIds.add(scheme.id.toLowerCase());
+    for (const item of localMatches) {
+      if (!seenIds.has(item.scheme.id.toLowerCase())) {
+        seenIds.add(item.scheme.id.toLowerCase());
+        merged.push(item);
+      }
+    }
+    return merged.slice(0, 12);
+  }, [scheme, apiRelatedMatches, supabaseSchemes, schemes]);
 
   if (loading && !scheme) {
     return (
@@ -139,6 +214,14 @@ export const SchemeDetailPage: React.FC = () => {
 
   const isSaved = savedSchemeIds.includes(scheme.id);
   const alreadyTracked = applications.some((a) => a.opportunityId === scheme.id);
+  const daysLeft = getDaysRemaining(scheme.deadline);
+  const isExpired =
+    scheme.applicationStatus === 'Expired' ||
+    scheme.lifecycleStatus === 'expired' ||
+    (daysLeft !== null && daysLeft < 0);
+  const isInactive =
+    !isExpired &&
+    (scheme.applicationStatus === 'Inactive' || scheme.lifecycleStatus === 'inactive');
 
   const handleTrackApplication = () => {
     if (!alreadyTracked) {
@@ -176,6 +259,9 @@ export const SchemeDetailPage: React.FC = () => {
   const apiElig = scheme.apiEligibility;
   const hasSecondaryGuides =
     scheme.requiredDocuments.length > 0 || scheme.faqs.length > 0;
+  const displayDate = scheme.verifiedSource
+    ? scheme.lastUpdated
+    : scheme.discoveredAt || scheme.lastUpdated;
 
   return (
     <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -193,13 +279,47 @@ export const SchemeDetailPage: React.FC = () => {
           <span aria-hidden="true">·</span>
           <span>{scheme.level === 'Central' ? 'Central Government' : `${scheme.state} State Scheme`}</span>
           <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1 text-[#21865B] dark:text-[#34D399] font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5" /> {scheme.verificationLabel}
+          <span
+            className={`inline-flex items-center gap-1 font-medium ${
+              scheme.verifiedSource
+                ? 'text-[#21865B] dark:text-[#34D399]'
+                : 'text-[#B45309] dark:text-[#FBBF24] bg-[#FEF3C7]/70 dark:bg-[#451A03]/50 border border-[#F59E0B]/40 px-2 py-0.5 rounded-[7px]'
+            }`}
+          >
+            {scheme.verifiedSource ? (
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            {scheme.verificationLabel === 'Pending Verification'
+              ? 'Auto-discovered — Verification Pending'
+              : scheme.verificationLabel}
           </span>
-          {scheme.lastUpdated && (
+          {(isExpired || isInactive) && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">Verified {scheme.lastUpdated}</span>
+              <span
+                className={`inline-flex items-center gap-1 font-semibold ${
+                  isExpired
+                    ? 'text-[#D94B4B] dark:text-[#F87171]'
+                    : 'text-[#64748B] dark:text-[#94A3B8]'
+                }`}
+              >
+                {isExpired ? (
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {isExpired ? 'Expired' : 'Inactive'}
+              </span>
+            </>
+          )}
+          {displayDate && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {scheme.verifiedSource ? 'Verified' : 'Discovered'} {displayDate}
+              </span>
             </>
           )}
         </div>
@@ -208,22 +328,36 @@ export const SchemeDetailPage: React.FC = () => {
           {scheme.title}
         </h1>
         <p className="mt-1.5 text-sm text-[#66758A] dark:text-[#AAB8C8]">{scheme.department}</p>
-        {scheme.sourceName && (
-          <p className="mt-1 text-xs text-[#66758A] dark:text-[#AAB8C8]">
+        {(scheme.sourceUrl || scheme.sourceName || scheme.officialWebsite !== '#') && (
+          <p className="mt-1.5 text-xs text-[#66758A] dark:text-[#AAB8C8]">
             Official Source:{' '}
-            {scheme.sourceUrl ? (
+            {scheme.sourceUrl || scheme.officialWebsite !== '#' ? (
               <a
-                href={scheme.sourceUrl}
+                href={scheme.sourceUrl || scheme.officialWebsite}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold text-[#168C83] dark:text-[#2CB6A7] hover:underline"
+                className="inline-flex items-center gap-1 font-semibold text-[#168C83] dark:text-[#2CB6A7] hover:underline break-all"
               >
-                {scheme.sourceName}
+                {scheme.sourceName || scheme.sourceUrl || scheme.officialWebsite}
+                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
               </a>
             ) : (
               <span className="font-semibold text-[#15345B] dark:text-[#F1F5F9]">{scheme.sourceName}</span>
             )}
           </p>
+        )}
+        {(isExpired || isInactive) && (
+          <div className="mt-4 p-3.5 rounded-[10px] border border-[#D94B4B]/40 bg-[#FEF2F2] dark:bg-[#2A161B] text-xs text-[#991B1B] dark:text-[#FCA5A5] leading-relaxed">
+            <strong>{isExpired ? 'Expired Scheme Record:' : 'Inactive Scheme Record:'}</strong>{' '}
+            {isExpired
+              ? 'This scheme’s application deadline has passed. JanSathi AI preserves historical records for transparency — review Related Government Schemes below for active alternatives.'
+              : 'This scheme is currently marked inactive. Review the official portal link above or explore Related Government Schemes below.'}
+          </div>
+        )}
+        {!scheme.verifiedSource && (
+          <div className="mt-4 p-3.5 rounded-[10px] border border-[#F59E0B]/40 bg-[#FEF3C7]/40 dark:bg-[#451A03]/30 text-xs text-[#92400E] dark:text-[#FDE68A] leading-relaxed">
+            <strong>Auto-discovered — Verification Pending:</strong> This opportunity was automatically published from an official Indian government feed so citizens can review it promptly. Independent verification is pending — please confirm final eligibility and dates on the original official source link above before applying.
+          </div>
         )}
         <p className="mt-4 text-base text-[#243449] dark:text-[#CBD5E1] leading-relaxed">{scheme.description}</p>
 
@@ -417,7 +551,19 @@ export const SchemeDetailPage: React.FC = () => {
               </div>
               <div>
                 <dt className="text-[#66758A] dark:text-[#AAB8C8]">Status</dt>
-                <dd className="font-semibold text-[#21865B] dark:text-[#34D399] mt-0.5">{scheme.applicationStatus}</dd>
+                <dd
+                  className={`font-semibold mt-0.5 ${
+                    isExpired
+                      ? 'text-[#D94B4B] dark:text-[#F87171]'
+                      : isInactive
+                        ? 'text-[#64748B] dark:text-[#94A3B8]'
+                        : scheme.applicationStatus === 'Closing Soon'
+                          ? 'text-[#D99527] dark:text-[#F29D38]'
+                          : 'text-[#21865B] dark:text-[#34D399]'
+                  }`}
+                >
+                  {scheme.applicationStatus}
+                </dd>
               </div>
             </dl>
           </section>
@@ -499,6 +645,19 @@ export const SchemeDetailPage: React.FC = () => {
 
           <ScamAwarenessBanner compact />
         </div>
+      </div>
+
+      {/* Related Government Schemes Recommendations */}
+      <div className="mt-10 pt-8 border-t border-[#E2E8F0] dark:border-[#26384F]">
+        <RelatedSchemesSection
+          targetScheme={scheme}
+          matches={relatedMatches}
+          loading={relatedLoading}
+          heading="Related Government Schemes"
+          subtitle={`Existing and previously discovered schemes serving similar beneficiaries, departments, or benefits as "${scheme.shortTitle || scheme.title}".`}
+          initialVisibleCount={3}
+          viewAllHref={`/schemes?relatedTo=${encodeURIComponent(scheme.id)}`}
+        />
       </div>
     </main>
   );
